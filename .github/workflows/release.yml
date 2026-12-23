@@ -16,7 +16,7 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: sh skills/skills-resync/scripts/resync.sh --self-test
       - if: runner.os == 'macOS'
         run: /bin/sh skills/skills-resync/scripts/resync.sh --self-test
@@ -32,7 +32,7 @@ jobs:
       TAG: ${{ github.ref_name }}
     steps:
       # All the tags and the history: the release check reads the previous tag and merge-base.
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       - run: python3 build_release.py --check-tag "$TAG"
