@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security problem
+    url: https://github.com/StefanoZaghi1987/ClaudeHarness/security/policy
+    about: Do not open a public issue. The security policy says how to report in private.
+  - name: Common problems of an install
+    url: https://github.com/StefanoZaghi1987/ClaudeHarness/blob/master/docs/INSTALL.md#common-problems
+    about: The messages of the engine, what they mean and what to do.

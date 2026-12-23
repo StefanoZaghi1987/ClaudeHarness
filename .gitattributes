@@ -1,0 +1,10 @@
+# The skills-resync engine (resync.py) reads the fleet files (manifest.tsv, marketplaces.tsv,
+# lock.tsv) and compares patches as LF data, and a CR after a shebang stops its POSIX launcher
+# (resync.sh) from starting on POSIX. Pin them so a core.autocrlf=true checkout (the Git for
+# Windows default) stays LF. The cmd launcher (resync.cmd) is pinned to CRLF, the line ending
+# cmd.exe parses batch files with.
+*.sh    text eol=lf
+*.py    text eol=lf
+*.tsv   text eol=lf
+*.patch text eol=lf
+*.cmd   text eol=crlf

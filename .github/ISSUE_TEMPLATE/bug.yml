@@ -1,0 +1,41 @@
+name: Bug report
+description: Something does not work as the documents say.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: For a security problem, do not use this form. Read the security policy instead.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps
+      description: The commands that you ran, in order. Remove private paths and names.
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output
+      description: For the engine, the full output of the command. Add the output of --status when it helps.
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The release that your manifest names, for example v2.0.0.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: The operating system, the shell, and the versions of Python and git.
+      placeholder: Windows 11, PowerShell 7, Python 3.13, git 2.47
+    validations:
+      required: true

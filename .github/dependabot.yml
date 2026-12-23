@@ -1,0 +1,7 @@
+# The workflows pin each action to a full commit SHA, so an update needs a pull request.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly

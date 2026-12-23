@@ -1,0 +1,9 @@
+# format 1
+# A row is: the name, the source (git+<repository>@<tag> or plugin@marketplace), the path in the source, and the destination (- installs the row as skills/<name>).
+architect	git+github.com/StefanoZaghi1987/ClaudeHarness@v2.0.0	agents/architect.md	agents/architect.md
+code-reviewer	git+github.com/StefanoZaghi1987/ClaudeHarness@v2.0.0	agents/code-reviewer.md	agents/code-reviewer.md
+effort-escalation	git+github.com/StefanoZaghi1987/ClaudeHarness@v2.0.0	rules/effort-escalation.md	rules/effort-escalation.md
+implementation-plan-reviewer	git+github.com/StefanoZaghi1987/ClaudeHarness@v2.0.0	agents/implementation-plan-reviewer.md	agents/implementation-plan-reviewer.md
+model-config-sync	git+github.com/StefanoZaghi1987/ClaudeHarness@v2.0.0	skills/model-config-sync	-
+skills-resync	git+github.com/StefanoZaghi1987/ClaudeHarness@v2.0.0	skills/skills-resync	-
+spec-reviewer	git+github.com/StefanoZaghi1987/ClaudeHarness@v2.0.0	agents/spec-reviewer.md	agents/spec-reviewer.md

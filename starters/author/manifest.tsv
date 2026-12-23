@@ -1,0 +1,55 @@
+# format 1
+# The author's fleet: a worked example, not a configuration to adopt. Start from starters/harness
+# and add your own rows. A fifth column declares the regime of a skill row; RULINGS.md gives the reason.
+references	agent-skills@addy-agent-skills	references	references
+code-review-and-quality	agent-skills@addy-agent-skills	skills/code-review-and-quality	-
+code-simplification	agent-skills@addy-agent-skills	skills/code-simplification	-
+context-engineering	agent-skills@addy-agent-skills	skills/context-engineering	-	slash
+documentation-and-adrs	agent-skills@addy-agent-skills	skills/documentation-and-adrs	-
+doubt-driven-development	agent-skills@addy-agent-skills	skills/doubt-driven-development	-	slash
+idea-refine	agent-skills@addy-agent-skills	skills/idea-refine	-	slash
+incremental-implementation	agent-skills@addy-agent-skills	skills/incremental-implementation	-
+interview-me	agent-skills@addy-agent-skills	skills/interview-me	-
+planning-and-task-breakdown	agent-skills@addy-agent-skills	skills/planning-and-task-breakdown	-
+security-and-hardening	agent-skills@addy-agent-skills	skills/security-and-hardening	-
+spec-driven-development	agent-skills@addy-agent-skills	skills/spec-driven-development	-
+diagnosing-bugs	mattpocock-skills@claude-plugins-official	skills/engineering/diagnosing-bugs	-
+grilling	mattpocock-skills@claude-plugins-official	skills/productivity/grilling	-
+handoff	mattpocock-skills@claude-plugins-official	skills/productivity/handoff	-
+wait-what	mattpocock-skills@claude-plugins-official	skills/productivity/wait-what	-
+wayfinder	mattpocock-skills@claude-plugins-official	skills/engineering/wayfinder	-
+writing-for-agents	mattpocock-skills@claude-plugins-official	skills/productivity/writing-for-agents	-	slash
+codebase-design	mattpocock-skills@claude-plugins-official	skills/engineering/codebase-design	-
+domain-modeling	mattpocock-skills@claude-plugins-official	skills/engineering/domain-modeling	-
+improve-codebase-architecture	mattpocock-skills@claude-plugins-official	skills/engineering/improve-codebase-architecture	-
+prototype	mattpocock-skills@claude-plugins-official	skills/engineering/prototype	-
+research	mattpocock-skills@claude-plugins-official	skills/engineering/research	-
+to-spec	mattpocock-skills@claude-plugins-official	skills/engineering/to-spec	-
+to-tickets	mattpocock-skills@claude-plugins-official	skills/engineering/to-tickets	-
+retro	mattpocock-skills@claude-plugins-official	skills/engineering/retro	-
+brainstorming	superpowers@claude-plugins-official	skills/brainstorming	-	slash
+dispatching-parallel-agents	superpowers@claude-plugins-official	skills/dispatching-parallel-agents	-	slash
+executing-plans	superpowers@claude-plugins-official	skills/executing-plans	-
+subagent-driven-development	superpowers@claude-plugins-official	skills/subagent-driven-development	-
+systematic-debugging	superpowers@claude-plugins-official	skills/systematic-debugging	-	slash
+writing-plans	superpowers@claude-plugins-official	skills/writing-plans	-
+claude-automation-recommender	git+github.com/anthropics/claude-plugins-official@main	plugins/claude-code-setup/skills/claude-automation-recommender	-	slash
+skill-creator	git+github.com/anthropics/claude-plugins-official@main	plugins/skill-creator/skills/skill-creator	-	slash
+build-mcp-server	git+github.com/anthropics/claude-plugins-official@main	plugins/mcp-server-dev/skills/build-mcp-server	-	slash
+build-mcp-app	git+github.com/anthropics/claude-plugins-official@main	plugins/mcp-server-dev/skills/build-mcp-app	-	slash
+build-mcpb	git+github.com/anthropics/claude-plugins-official@main	plugins/mcp-server-dev/skills/build-mcpb	-	slash
+plan-walkthrough	git+github.com/RisorseArtificiali/skills@main	skills/plan-walkthrough	-
+pr-walkthrough	git+github.com/RisorseArtificiali/skills@main	skills/pr-walkthrough	-
+slides	git+github.com/RisorseArtificiali/skills@main	skills/slides	-
+adversarial-code-review	git+github.com/RisorseArtificiali/skills@main	skills/adversarial-code-review	-	slash
+writing-prds	git+github.com/RisorseArtificiali/skills@main	skills/writing-prds	-	slash
+drink-from-the-firehose	git+github.com/RisorseArtificiali/skills@main	skills/drink-from-the-firehose	-
+catch-me-up	git+github.com/RisorseArtificiali/skills@main	skills/catch-me-up	-
+show-me	git+github.com/humanlayer/skills@main	plugins/show-me/skills/show-me	-
+architect	git+github.com/StefanoZaghi1987/ClaudeHarness@v2.0.0	agents/architect.md	agents/architect.md
+code-reviewer	git+github.com/StefanoZaghi1987/ClaudeHarness@v2.0.0	agents/code-reviewer.md	agents/code-reviewer.md
+effort-escalation	git+github.com/StefanoZaghi1987/ClaudeHarness@v2.0.0	rules/effort-escalation.md	rules/effort-escalation.md
+implementation-plan-reviewer	git+github.com/StefanoZaghi1987/ClaudeHarness@v2.0.0	agents/implementation-plan-reviewer.md	agents/implementation-plan-reviewer.md
+model-config-sync	git+github.com/StefanoZaghi1987/ClaudeHarness@v2.0.0	skills/model-config-sync	-
+skills-resync	git+github.com/StefanoZaghi1987/ClaudeHarness@v2.0.0	skills/skills-resync	-
+spec-reviewer	git+github.com/StefanoZaghi1987/ClaudeHarness@v2.0.0	agents/spec-reviewer.md	agents/spec-reviewer.md

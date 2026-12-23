@@ -1,0 +1,110 @@
+name: validate
+on:
+  push:
+  pull_request:
+# No job writes to the repository: the token of each job reads only.
+permissions:
+  contents: read
+jobs:
+  validate:
+    strategy:
+      fail-fast: false
+      matrix:
+        # Intel: GitHub cancels a macOS arm64 leg that no runner takes within fifteen minutes (actions/runner-images#15291; run 50818298594 of this repository).
+        os: [ubuntu-latest, windows-latest, macos-26-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      # python3 or python, whichever runs: the runners differ in which name is a real interpreter.
+      - run: for py in python3 python; do if "$py" -c '' 2>/dev/null; then exec "$py" build_release.py dev; fi; done; exit 1
+      # The unit tests of the release tooling, with the same probe.
+      - run: for py in python3 python; do if "$py" -c '' 2>/dev/null; then exec "$py" -B -m unittest discover -s tests -v; fi; done; exit 1
+  # One full self-test per leg: on Windows and macOS one takes many minutes, so they run side by side.
+  # GitHub runs at most five macOS jobs at the same time: four legs here and the one of validate.
+  self-test:
+    name: self-test (${{ matrix.os }}, ${{ matrix.launcher.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # The Intel runner, for the reason that validate gives.
+        os: [ubuntu-latest, windows-latest, macos-26-intel]
+        launcher:
+          - name: sh
+            run: sh skills/skills-resync/scripts/resync.sh --self-test
+          # The Python engine, with the same python3-or-python probe as the build step.
+          - name: python
+            run: for py in python3 python; do if "$py" -c '' 2>/dev/null; then exec "$py" -I -B -X utf8 skills/skills-resync/scripts/resync.py --self-test; fi; done; exit 1
+        include:
+          # macOS: /bin/sh, the POSIX shell a user has without installing anything.
+          - os: macos-26-intel
+            launcher:
+              name: /bin/sh
+              run: /bin/sh skills/skills-resync/scripts/resync.sh --self-test
+          # macOS: the Xcode tools Python, the interpreter a user has without installing anything.
+          - os: macos-26-intel
+            launcher:
+              name: /usr/bin/python3
+              run: /usr/bin/python3 -I -B -X utf8 skills/skills-resync/scripts/resync.py --self-test
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: ${{ matrix.launcher.run }}
+  resync-cmd:
+    name: self-test (windows-latest, resync.cmd)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - shell: pwsh
+        run: |
+          & skills/skills-resync/scripts/resync.cmd --bogus; if ($LASTEXITCODE -ne 2) { exit 1 }
+          & skills/skills-resync/scripts/resync.cmd --self-test; if ($LASTEXITCODE -ne 0) { exit 1 }
+  # The oldest supported interpreter: the engine must run on Python 3.8.
+  py38:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.8'
+      - run: python -I -B -X utf8 skills/skills-resync/scripts/resync.py --self-test
+      - run: python -B -m unittest discover -s tests -v
+  # A bare image, as root: the engine must run for a container user that has no home directory.
+  container:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    container: ubuntu:24.04
+    steps:
+      # Before the checkout, which uses git when it finds one.
+      - run: apt-get update && apt-get install -y --no-install-recommends python3 git ca-certificates
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      # The runner user owns the workspace and the job runs as root.
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - run: env -u HOME sh skills/skills-resync/scripts/resync.sh --self-test
+      - run: HOME=$(mktemp -d) sh skills/skills-resync/scripts/resync.sh --self-test
+  # The project door from a container (spec 16): the image of DOOR_IMAGE, built here. The test
+  # mounts a scratch project into it and runs the engine there as the host's uid, so git accepts
+  # the ownership of the mounted repository. Where DOOR_IMAGE is not set, the test is skipped.
+  door:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: |
+          docker build -t door - <<'EOF'
+          FROM ubuntu:24.04
+          RUN apt-get update && apt-get install -y --no-install-recommends python3 git ca-certificates
+          EOF
+      - run: DOOR_IMAGE=door python3 -B -m unittest discover -s tests -p "test_door.py" -v
