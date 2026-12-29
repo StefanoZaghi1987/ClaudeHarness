@@ -1,7 +1,8 @@
-diff -ruN --strip-trailing-cr a/SKILL.md b/SKILL.md
+diff --git a/SKILL.md b/SKILL.md
+index f48c775..908902e 100644
 --- a/SKILL.md
 +++ b/SKILL.md
-@@ -24,7 +24,7 @@
+@@ -24,7 +24,7 @@ issue/idea → brainstorming (+ interview-me) → grilling → PRD (this skill)
  1. A validated understanding of the problem — a design doc from `brainstorming`, an evaluated issue, or an equivalent written source.
  2. The decisions from `grilling` (or an explicit user statement that grilling is skipped).
  

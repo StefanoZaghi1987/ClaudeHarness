@@ -1,4 +1,5 @@
-diff -ruN --strip-trailing-cr a/SKILL.md b/SKILL.md
+diff --git a/SKILL.md b/SKILL.md
+index 200f918..2e099c9 100644
 --- a/SKILL.md
 +++ b/SKILL.md
 @@ -1,6 +1,6 @@
@@ -9,7 +10,7 @@ diff -ruN --strip-trailing-cr a/SKILL.md b/SKILL.md
  ---
  
  # Interview Me
-@@ -21,7 +21,7 @@
+@@ -21,7 +21,7 @@ Apply this skill when:
  - The request is conventional rather than specific ("build me X", "make it faster") and you can't unpack the convention without guessing
  - You're tempted to start with assumptions you haven't surfaced
  - The user hasn't said which value they're optimizing for when two reasonable ones are in tension (simplicity vs. flexibility, cost vs. speed)
@@ -18,7 +19,7 @@ diff -ruN --strip-trailing-cr a/SKILL.md b/SKILL.md
  
  **When NOT to use:**
  
-@@ -187,7 +187,7 @@
+@@ -187,7 +187,7 @@ Two questions in, the agent has discovered the actual ask isn't "a dashboard." I
  
  ## Interaction with Other Skills
  

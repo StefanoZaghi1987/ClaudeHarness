@@ -1,7 +1,8 @@
-diff -ruN --strip-trailing-cr a/SKILL.md b/SKILL.md
+diff --git a/SKILL.md b/SKILL.md
+index 5ab19c3..b46b4c2 100644
 --- a/SKILL.md
 +++ b/SKILL.md
-@@ -88,7 +88,7 @@
+@@ -88,7 +88,7 @@ Same as above, plus **UI resources** — interactive widgets rendered in chat. R
  
  Usually remote, but can be shipped as MCPB if the UI needs to drive a local app.
  
@@ -10,7 +11,7 @@ diff -ruN --strip-trailing-cr a/SKILL.md b/SKILL.md
  
  ### MCPB (bundled local server)
  
-@@ -96,7 +96,7 @@
+@@ -96,7 +96,7 @@ A local MCP server **packaged with its runtime** so users don't need Node/Python
  
  **Choose this when** the server *must* run on the user's machine — it reads local files, drives a desktop app, talks to localhost services, or needs OS-level access.
  
@@ -19,7 +20,7 @@ diff -ruN --strip-trailing-cr a/SKILL.md b/SKILL.md
  
  ### Local stdio (npx / uvx) — *not recommended for distribution*
  
-@@ -161,8 +161,8 @@
+@@ -161,8 +161,8 @@ If the user already has a language/stack in mind, go with it — both produce id
  Once you've settled the four decisions (deployment model, tool pattern, framework, auth), do **one** of:
  
  1. **Remote HTTP, no UI** → Scaffold inline using `references/remote-http-scaffold.md` (portable) or `references/deploy-cloudflare-workers.md` (fastest deploy). This skill can finish the job.

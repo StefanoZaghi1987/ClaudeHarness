@@ -26,9 +26,13 @@ repository. A plugin row (`plugin@marketplace`) names only its marketplace, whos
 `fleet/marketplaces.tsv`. The catalog of that marketplace names the repository, and its owner can
 point the entry at another one with no change to your manifest. So you trust the owner of each
 catalog too. The plan shows the repository of each write, and `fleet/lock.tsv` records the
-repository of each installed row. You trust the owner of each of these repositories. The
-author's rows are in [`starters/author/manifest.tsv`](starters/author/manifest.tsv), and the
-repositories of the third-party ones in [`starters/author/lock.tsv`](starters/author/lock.tsv).
+repository of each installed row. You trust the owner of each of these repositories. A **starter**
+is a fleet that is ready to install: it names its rows in `manifest.tsv`, and its `lock.tsv`
+records the repository and the commit of each third-party row.
+[`starters/author/manifest.tsv`](starters/author/manifest.tsv) and
+[`starters/author/lock.tsv`](starters/author/lock.tsv) hold the 45 third-party rows of the
+author's fleet. [`starters/harness/manifest.tsv`](starters/harness/manifest.tsv) holds the seven
+rows of this repository, and no third-party row.
 
 This diagram shows who can change what reaches your sessions, and where you decide:
 
@@ -73,23 +77,39 @@ that the engine runs.
 
 Nothing is written to a row before `--apply`. `--plan` lists each write with its source, its
 commits and its risk, and ends with a **plan id**. `--diff <name> --incoming` shows what the plan
-writes for one row. `--apply --plan-id <id>` computes the plan again and writes only when the id
-is the same, so a change after your approval stops the run. The skill `/skills-resync` shows the
-plan and asks once before the first write.
+writes for one row. When the plan holds a row back because your patch no longer applies to the new
+text, the same command shows the best merge of your patch into it, conflict markers included.
+`--apply --plan-id <id>` computes the plan again and writes only when the id is the same, so a
+change after your approval stops the run. The skill `/skills-resync` shows the plan and asks once
+before the first write.
 
-For each row, `--apply` builds the new copy outside the target, replays your patch, sets the
-regime, swaps the copy in, compares it byte for byte and records the commit. When a step fails, it
-puts the previous copy back. The engine never deletes a copy that it could not put back: it keeps
-the copy in `fleet/.kept-<random>/` and blocks every plan of that target until you resolve it.
+For each row, `--apply` builds the new copy outside the target, applies your patch to it, sets the
+regime, swaps the copy in, compares it byte for byte and records the commit. A patch that applies
+to the new text is replayed onto it. Otherwise, when the text the patch was written against is
+known and differs from the new text, the engine merges it as a three-way merge: that text, that
+text with the patch, and the new text. Changes apart merge. A change of an edited line, or of the
+line beside it, is a conflict: then the engine holds the row as `patch-rejects`, writes nothing
+for it, and the plan names the files. After a clean merge, `--apply` writes the patch again from
+the new copy, or removes it
+when upstream has made the same edit. A plan can also leave a patch out (`--no-patch <name>`, the
+risk `patch-drop`): the row is then updated without your edit, and the patch file is renamed
+beside the others, `<name>.patch.rejected`, until `--snapshot <name>` replaces it. Nothing in
+these steps deletes your edit. When a step fails, it puts the previous copy back. The engine never
+deletes a copy that it could not put back: it keeps the copy in `fleet/.kept-<random>/` and blocks
+every plan of that target until you resolve it.
 
 None of these checks tells you whether you want the model to read the new text. Read the plan and
 the diff before you approve.
 
-### The author's starter is an example
+### The two starters
 
-[`starters/author`](starters/author/manifest.tsv) is a worked example of a fleet. It holds the
-author's trust decisions and patches, and a patch replays onto the row that has its name. Start
-from `starters/harness`, and add only the rows whose sources you trust.
+The repository ships two starters. [`starters/harness`](starters/harness/manifest.tsv) holds the
+seven rows of this repository: the four subagents, the effort rule and the two maintenance skills.
+It has no third-party row, and no patch. [`starters/author`](starters/author/manifest.tsv) is the
+fleet the author installs and uses: 52 rows, 45 of them third-party, with 14 local edits saved as
+patches. Its [`RULINGS.md`](starters/author/RULINGS.md) gives the reason for each row and each
+edit, and you can take the fleet as it is and remove the rows you do not want. Start from
+`starters/harness`, and add only the rows whose sources you trust.
 
 ### What the rest of the repository does
 
@@ -98,14 +118,19 @@ from `starters/harness`, and add only the rows whose sources you trust.
 - `rules/effort-escalation.md` sets the policy for the reasoning effort, and nothing else.
 - `model-config-sync` fetches the official Claude Code documentation over the network and
   **never applies an edit without your approval**.
-- `build_release.py` checks the tree and builds the release zip. It has no dependencies. It starts
-  the engine and git, and makes no network call.
+- `build_release.py` checks the tree and builds the release zip. It has no dependencies. Its build
+  starts the engine and git, and makes no network call. Its `--check-starters` installs each
+  starter into a scratch target, and reports the third-party rows that are behind upstream or
+  whose patch rejects. That check contacts the network only to fetch the sources, which git does;
+  it reads what the sources ship, and runs none of it.
 - The GitHub Actions workflows pin every action to a full commit SHA, not a floating tag.
+  `fleet-drift.yml` runs `--check-starters` every week, and by hand.
 
 A release carries `SHA256SUMS` beside its zip, and the checksum protects the download. The lock
-covers a row from the time it has a lock line. A starter brings the lines of its third-party rows.
-It has none for the harness rows, the engine included, so their first install trusts the release
-tag.
+covers a row from the time it has a lock line. A starter brings the lines of its third-party rows,
+so a first install gives the commits that the release was tested with. The newest commits of every
+row are a second plan, in update mode. A starter has no lock line for the harness rows, the engine
+included, so their first install trusts the release tag.
 
 ### Run the self-test first
 

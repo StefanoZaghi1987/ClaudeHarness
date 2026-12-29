@@ -4,6 +4,7 @@
 ![Requires](https://img.shields.io/badge/Requires-Claude_Code-8A2BE2.svg)
 ![Platform](https://img.shields.io/badge/Platform-Windows_%7C_Linux_%7C_macOS-6E7781.svg)
 ![validate](https://github.com/StefanoZaghi1987/ClaudeHarness/actions/workflows/validate.yml/badge.svg)
+![fleet-drift](https://github.com/StefanoZaghi1987/ClaudeHarness/actions/workflows/fleet-drift.yml/badge.svg)
 
 Claude Harness is a curated [Claude Code](https://claude.com/claude-code) configuration for spec-driven development. It has four parts:
 
@@ -78,7 +79,7 @@ flowchart LR
 | [`agents/`](agents/README.md) | the four subagents |
 | [`rules/`](rules/effort-escalation.md) | one rule: Claude may suggest a higher reasoning effort, and only you set it |
 | [`skills/`](skills/README.md) | the two maintenance skills, with the engine in `skills-resync/scripts/` |
-| [`starters/`](starters/harness/manifest.tsv) | `harness/`, the rows to install; `author/`, the fleet of the author as a worked example; the [third-party notices](starters/THIRD-PARTY-NOTICES.md) |
+| [`starters/`](starters/harness/manifest.tsv) | `harness/`, the rows to install; `author/`, the fleet of the author, with 14 local edits as patches; the [third-party notices](starters/THIRD-PARTY-NOTICES.md) |
 | [`prompts/`](prompts/) | the five meta-prompts that designed and audited this configuration |
 | [`docs/`](docs/README.md) | the guides, the glossary, the specification of the engine and its decision records |
 | `tests/`, `build_release.py`, `licenses.tsv`, `licenses/` | the build of a release and its checks: see [CONTRIBUTING.md](CONTRIBUTING.md) |
@@ -113,6 +114,13 @@ The prompts record the design **as it was requested**, not the result, so nobody
 
 You need Claude Code, Python 3.8+ and git 2.30+, on Windows, Linux or macOS. These commands install the harness into `~/.claude`, for every session.
 
+Choose a starter:
+
+| Starter | What it installs | It is for |
+|---|---|---|
+| [`starters/harness`](starters/harness/manifest.tsv) | 7 rows: the four subagents, the rule and the two maintenance skills | you want the harness, and you pick your own skills |
+| [`starters/author`](starters/author/manifest.tsv) | 52 rows: the 45 third-party rows of the fleet of the author, 14 of them with a local edit as a patch, and the harness rows | you want the fleet of the author, with the fixes that keep its skills aligned |
+
 If you have an install of v1.x, read [Upgrade from v1.x](docs/UPGRADE-FROM-V1.md) instead.
 
 POSIX shell:
@@ -120,7 +128,8 @@ POSIX shell:
 ```bash
 git clone https://github.com/StefanoZaghi1987/ClaudeHarness.git ~/claude-harness
 engine=~/claude-harness/skills/skills-resync/scripts/resync.sh
-sh "$engine" --init --target user --from ~/claude-harness/starters/harness
+starter=~/claude-harness/starters/harness   # or starters/author
+sh "$engine" --init --target user --from "$starter"
 sh "$engine" --refresh --target user
 sh "$engine" --plan --install --target user
 ```
@@ -130,7 +139,8 @@ PowerShell:
 ```powershell
 git clone https://github.com/StefanoZaghi1987/ClaudeHarness.git "$HOME\claude-harness"
 $engine = "$HOME\claude-harness\skills\skills-resync\scripts\resync.cmd"
-& $engine --init --target user --from "$HOME\claude-harness\starters\harness"
+$starter = "$HOME\claude-harness\starters\harness"   # or starters\author
+& $engine --init --target user --from $starter
 & $engine --refresh --target user
 & $engine --plan --install --target user
 ```
@@ -145,6 +155,14 @@ sh "$engine" --apply --install --plan-id <id> --target user
 & $engine --apply --install --plan-id <id> --target user
 ```
 
+An install gives the commits that the starter was tested with; upstream may have moved since. One more plan, in update mode, takes the newest commit of every row. It is a choice: the harness works at the tested commits too, and `/skills-resync` offers this plan after an install.
+
+```bash
+sh "$engine" --refresh --target user
+sh "$engine" --plan --target user
+sh "$engine" --apply --plan-id <id> --target user
+```
+
 Start a new Claude Code session. The four subagents are available by name, and `/skills-resync` updates the harness from then on.
 
 [docs/INSTALL.md](docs/INSTALL.md) has the rest: the release zip with its checksum, the install into a project or a container, the model routing in `settings.json`, a new release, a new computer, the removal, and the common problems.
@@ -156,6 +174,8 @@ Start a new Claude Code session. The four subagents are available by name, and `
 **Can I install only a part?** Yes. Delete the rows that you do not want from `~/.claude/fleet/manifest.tsv`, then run `--refresh` and `--plan --install` again.
 
 **Can I edit what I installed?** Yes. `--snapshot <name>` saves your edit as a patch, and each update replays it. See [Local edits](docs/ENGINE.md#local-edits).
+
+**What if my patch no longer fits?** The plan holds the row as `patch-rejects` and names the files. `--diff <name> --incoming` shows the merge with its markers. `--plan --no-patch <name>` and `--apply --plan-id <id> --no-patch <name>` take the row without the edit; edit the new copy, then `--snapshot <name>`.
 
 **Is it a Claude Code plugin?** No. The engine installs plain files, so you can read, edit and version them. [ADR-011](docs/decisions/ADR-011-packaging-and-distribution.md) gives the reasons.
 

@@ -158,14 +158,15 @@ def rm_f(p: str) -> None:
         os.unlink(fs(p))
 
 
-def copytree(src: str, dst: str) -> None:
+def copytree(src: str, dst: str, ignore=None) -> None:
     # A file source is copied as the file itself, as cp -r does: a file row whose live path is a
     # directory fails the patch verification. On Windows to make a symbolic link needs a
-    # privilege, so a link there becomes what it names.
+    # privilege, so a link there becomes what it names. ignore is shutil.copytree's: the names it
+    # lists in a directory are not copied.
     if not os.path.isdir(fs(src)):
         shutil.copy2(fs(src), fs(dst))
         return
-    shutil.copytree(fs(src), fs(dst), symlinks=(os.name != 'nt'), copy_function=shutil.copy2)
+    shutil.copytree(fs(src), fs(dst), symlinks=(os.name != 'nt'), copy_function=shutil.copy2, ignore=ignore)
 
 
 def rename_dir(src: str, dst: str) -> Optional[str]:

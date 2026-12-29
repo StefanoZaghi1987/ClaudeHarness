@@ -1,5 +1,6 @@
 """The unit tests of build_release.py: the harness starter, the third-party notices, the refusals
-around the build, the bootstrap zip, and the checks of a release tag."""
+around the build, the bootstrap zip, the checks of a release tag, and the verdict of
+--check-starters."""
 import contextlib
 import hashlib
 import io
@@ -14,11 +15,17 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import build_release
+from installs import starter_version
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = "git+github.com/StefanoZaghi1987/ClaudeHarness@v2.0.0"
+VERSION = starter_version()
+SOURCE = build_release.HARNESS + "@" + VERSION
+# The release after VERSION: the second tag a test needs, as the tag another starter names.
+_major, _minor, _patch = (int(part) for part in VERSION[1:].split("."))
+NEXT = "v%d.%d.0" % (_major, _minor + 1)
 NAMES = {"architect", "code-reviewer", "effort-escalation", "implementation-plan-reviewer",
          "model-config-sync", "skills-resync", "spec-reviewer"}
 VERSION_RE = r"^v[0-9]+\.[0-9]+\.[0-9]+$"
@@ -42,7 +49,8 @@ PATCHED = THIRD - {"https://github.com/humanlayer/skills"}
 
 
 def tree(tmp: Path) -> Path:
-    """The parts of the repository that build_release reads, copied under tmp."""
+    """The parts of the repository that build_release reads, copied under tmp. A copy whose
+    CHANGELOG.md holds no section for VERSION gets a minimal one."""
     for name in ("agents", "rules", "skills", "starters",
                  "licenses.tsv", "licenses", "CHANGELOG.md"):
         src = ROOT / name
@@ -50,6 +58,13 @@ def tree(tmp: Path) -> Path:
             shutil.copytree(src, tmp / name)
         elif src.is_file():
             shutil.copy2(src, tmp / name)
+    lines = (tmp / "CHANGELOG.md").read_text(encoding="utf-8").split("\n")
+    if not any(l.rstrip() == "## " + VERSION for l in lines):
+        # The changelog keeps the newest section first, so the new one goes in front.
+        i = next((i for i, l in enumerate(lines) if l.startswith("## ")), len(lines))
+        lines[i:i] = ["## %s" % VERSION, "", "### Engine", "",
+                      "- one entry, so the section is not empty.", ""]
+        (tmp / "CHANGELOG.md").write_text("\n".join(lines), encoding="utf-8")
     return tmp
 
 
@@ -155,14 +170,15 @@ class TestCheckStarter(unittest.TestCase):
                              "starters/harness: harness rows: not in the repository: ghost")
         with tempfile.TemporaryDirectory() as td:
             root = tree(Path(td))
-            self.replace_one(root, SOURCE, SOURCE.replace("v2.0.0", "v9.9.9"))
-            self.assertEqual(self.refusal(root), "starters/harness: harness rows name v2.0.0 v9.9.9, "
-                                                "not one release tag v<x>.<y>.<z>")
+            self.replace_one(root, SOURCE, SOURCE.replace(VERSION, "v9.9.9"))
+            self.assertEqual(self.refusal(root),
+                             "starters/harness: harness rows name %s, not one release tag "
+                             "v<x>.<y>.<z>" % " ".join(sorted((VERSION, "v9.9.9"))))
         with tempfile.TemporaryDirectory() as td:
             root = tree(Path(td))
             path = root / "starters" / "harness" / "manifest.tsv"
             text = path.read_text(encoding="utf-8")
-            path.write_text(text.replace(SOURCE, SOURCE.replace("v2.0.0", "master")),
+            path.write_text(text.replace(SOURCE, SOURCE.replace(VERSION, "master")),
                             encoding="utf-8")
             self.assertEqual(self.refusal(root), "starters/harness: harness rows name master, "
                                                 "not one release tag v<x>.<y>.<z>")
@@ -227,7 +243,7 @@ class TestAuthorStarter(unittest.TestCase):
         self.assertEqual(len(rows), 52)
         self.assertEqual(len(third), 45)
         self.assertEqual({row[0] for row in build_release.read_rows(starter / "lock.tsv")}, third)
-        self.assertEqual(len(list((starter / "patches").iterdir())), 13)
+        self.assertEqual(len(list((starter / "patches").iterdir())), 14)
         declared = {row[0]: row[4] for row in rows if len(row) == 5}
         self.assertEqual(declared, {name: "slash" for name in SLASH})
         engine = ROOT / "skills" / "skills-resync"
@@ -239,10 +255,79 @@ class TestAuthorStarter(unittest.TestCase):
             root = tree(Path(td))
             path = root / "starters" / "harness" / "manifest.tsv"
             text = path.read_text(encoding="utf-8")
-            path.write_text(text.replace(SOURCE, SOURCE.replace("v2.0.0", "v2.1.0")), encoding="utf-8")
+            path.write_text(text.replace(SOURCE, SOURCE.replace(VERSION, NEXT)), encoding="utf-8")
             with self.assertRaises(build_release.ReleaseError) as ctx:
                 build_release.check_starters(root)
-            self.assertEqual(str(ctx.exception), "the starters name different versions: v2.0.0 v2.1.0")
+            self.assertEqual(str(ctx.exception), "the starters name different versions: %s"
+                             % " ".join(sorted((VERSION, NEXT))))
+
+
+class TestDrift(unittest.TestCase):
+    """--check-starters without the network: the verdict of the lines of --status, the lines
+    check_drift prints, its two refusals, and the tree it leaves behind."""
+
+    def test_drift_verdict(self):
+        harness = build_release.HARNESS + "@"
+        status = "\n".join((
+            "target: C:/scratch/t (folder)",
+            "architect\t%s\t-\tupstream-missing" % harness,
+            "skills-resync\t%s\t-\tidentical" % harness,
+            "references\tagent-skills@addy-agent-skills\t702dac3\tidentical",
+            "a\tagent-skills@addy-agent-skills\t702dac3\tlocal-only",
+            "b\tagent-skills@addy-agent-skills\t702dac3\tupdate-available",
+            "c\tsuperpowers@obra-superpowers\t22f0b46\tpatch-rejects",
+            "d\tgit+github.com/o/r@main\t-\trefresh-needed",
+            "e\tagent-skills@addy-agent-skills\t-\tmissing",
+        ))
+        self.assertEqual(build_release.drift_verdict(status, harness),
+                         (["b (update-available)", "c (patch-rejects)"],
+                          ["d (refresh-needed)", "e (missing)"],
+                          {"upstream-missing": 1, "identical": 1}))
+
+    def check(self, verdicts):
+        """check_drift on the starters of the repository, starter_drift replaced by verdicts
+        (starter name -> its verdict): its output lines, then the text it refuses with."""
+        out = io.StringIO()
+        with mock.patch.object(build_release, "starter_drift",
+                               side_effect=lambda root, starter: verdicts[starter.name]), \
+                contextlib.redirect_stdout(out):
+            with self.assertRaises(build_release.ReleaseError) as ctx:
+                build_release.check_drift(ROOT)
+        return out.getvalue().splitlines(), str(ctx.exception)
+
+    def test_check_drift_names_the_rows_behind(self):
+        lines, error = self.check({"harness": ([], [], {"identical": 7}),
+                                   "author": (["b (update-available)", "c (patch-rejects)"], [], {})})
+        self.assertEqual(lines, ["starters/author: 45 third-party rows, 2 behind upstream",
+                                 "starters/harness: no third-party row; 7 rows of this repository "
+                                 "left out (7 identical)"])
+        self.assertEqual(error, "2 third-party rows need a refresh (behind upstream, or with a patch "
+                         "that rejects on it): starters/author: b (update-available), "
+                         "starters/author: c (patch-rejects). See CONTRIBUTING.md, Refresh the "
+                         "starters before a release.")
+
+    def test_check_drift_refuses_a_row_it_could_not_check(self):
+        lines, error = self.check({"harness": ([], [], {}),
+                                   "author": ([], ["d (refresh-needed)"], {"upstream-missing": 7})})
+        self.assertEqual(lines, ["starters/author: 45 third-party rows, 1 not checked; 7 rows of "
+                                 "this repository left out (7 upstream-missing)",
+                                 "starters/harness: no third-party row"])
+        self.assertEqual(error, "the check could not run for: starters/author: d (refresh-needed)")
+
+    def test_check_starters_runs_the_drift_check(self):
+        with mock.patch.object(build_release, "check_drift") as check:
+            self.assertEqual(build_release.main(["--check-starters"]), 0)
+        check.assert_called_once_with(ROOT)
+
+    def test_remove_tree_takes_a_read_only_file(self):
+        with tempfile.TemporaryDirectory() as td:
+            folder = Path(td) / "objects"
+            folder.mkdir()
+            file = folder / "pack.pack"
+            file.write_bytes(b"x")
+            file.chmod(0o444)
+            build_release._remove_tree(Path(td))
+        self.assertFalse(os.path.exists(td))
 
 
 class TestNotices(unittest.TestCase):
@@ -368,20 +453,20 @@ class TestCheckTag(unittest.TestCase):
     def test_check_tag_passes(self):
         with tempfile.TemporaryDirectory() as td:
             root = git_repo(Path(td))
-            build_release.check_tag(root, "v2.0.0")  # before the tag exists (P9)
-            self.assertEqual(build_release.previous_tag(root, "v2.0.0"), "v1.10.0")
-            git_run(root, "tag", "v2.0.0")
+            build_release.check_tag(root, VERSION)  # before the tag exists (P9)
+            self.assertEqual(build_release.previous_tag(root, VERSION), "v1.10.0")
+            git_run(root, "tag", VERSION)
             (root / "untracked.txt").write_text("not in the release\n", encoding="utf-8")
-            build_release.check_tag(root, "v2.0.0")  # again, the tag on HEAD
+            build_release.check_tag(root, VERSION)  # again, the tag on HEAD
 
     def test_the_first_release_is_a_root_commit(self):
         with tempfile.TemporaryDirectory() as td:
             root = git_repo(Path(td), tags=())
             git_run(root, "checkout", "-q", "--orphan", "first")
-            commit_all(root, "v2.0.0")
-            build_release.check_tag(root, "v2.0.0")  # before the tag exists (P9)
-            git_run(root, "tag", "v2.0.0")
-            build_release.check_tag(root, "v2.0.0")  # again, the tag on HEAD
+            commit_all(root, "the first release")
+            build_release.check_tag(root, VERSION)  # before the tag exists (P9)
+            git_run(root, "tag", VERSION)
+            build_release.check_tag(root, VERSION)  # again, the tag on HEAD
 
     def test_a_shallow_clone_is_not_a_first_release(self):
         # The last commit of a shallow clone shows no parent, also when the history has more commits.
@@ -392,7 +477,7 @@ class TestCheckTag(unittest.TestCase):
             git_run(origin, "clone", "-q", "--depth", "1", origin.as_uri(), str(clone))
             self.assertEqual(git_run(clone, "rev-list", "--count", "HEAD").stdout, "1\n")
             with self.assertRaises(build_release.ReleaseError) as ctx:
-                build_release.check_tag(clone, "v2.0.0")
+                build_release.check_tag(clone, VERSION)
             self.assertEqual(str(ctx.exception),
                              "no earlier release tag: fetch the tags (git fetch --tags)")
 
@@ -406,8 +491,8 @@ class TestCheckTag(unittest.TestCase):
             commit_all(victim, "the only commit")
             with mock.patch.dict(os.environ, {"GIT_DIR": str(victim / ".git")}):
                 root = git_repo(scratch)
-                git_run(root, "tag", "v2.0.0")
-                build_release.check_tag(root, "v2.0.0")
+                git_run(root, "tag", VERSION)
+                build_release.check_tag(root, VERSION)
             self.assertEqual(git_run(victim, "tag", "-l").stdout, "")
             self.assertEqual(git_run(victim, "log", "--format=%s").stdout, "the only commit\n")
 
@@ -427,53 +512,58 @@ class TestCheckTag(unittest.TestCase):
             for starter in ("harness", "author"):
                 path = root / "starters" / starter / "manifest.tsv"
                 text = path.read_text(encoding="utf-8")
-                path.write_text(text.replace(SOURCE, SOURCE.replace("v2.0.0", "v2.1.0")),
+                path.write_text(text.replace(SOURCE, SOURCE.replace(VERSION, NEXT)),
                                 encoding="utf-8")
             commit_all(root, "the change")
-            self.assertEqual(refusal(root, "v2.0.0"), "the starters name v2.1.0, not v2.0.0")
+            self.assertEqual(refusal(root, VERSION),
+                             "the starters name %s, not %s" % (NEXT, VERSION))
         with tempfile.TemporaryDirectory() as td:
             root = git_repo(Path(td))
             path = root / "CHANGELOG.md"
             lines = path.read_text(encoding="utf-8").split("\n")
-            path.write_text("\n".join(l for l in lines if l != "## v2.0.0"), encoding="utf-8")
+            path.write_text("\n".join(l for l in lines if l != "## " + VERSION), encoding="utf-8")
             commit_all(root, "the change")
-            self.assertEqual(refusal(root, "v2.0.0"), "CHANGELOG.md has no section for v2.0.0")
-        with tempfile.TemporaryDirectory() as td:
-            root = git_repo(Path(td))
-            path = root / "CHANGELOG.md"
-            text = path.read_text(encoding="utf-8")
-            path.write_text(text.replace("### Engine", "### Engine and rows", 1), encoding="utf-8")
-            commit_all(root, "the change")
-            self.assertEqual(refusal(root, "v2.0.0"),
-                             "CHANGELOG.md: v2.0.0: Engine and rows is not one of Engine, Rows, "
-                             "Patches, Agents, Rules, Documentation")
+            self.assertEqual(refusal(root, VERSION), "CHANGELOG.md has no section for %s" % VERSION)
         with tempfile.TemporaryDirectory() as td:
             root = git_repo(Path(td))
             path = root / "CHANGELOG.md"
             lines = path.read_text(encoding="utf-8").split("\n")
-            path.write_text("\n".join(lines[:lines.index("## v2.0.0") + 1]), encoding="utf-8")
+            i = lines.index("## " + VERSION)
+            j = next(j for j in range(i + 1, len(lines)) if lines[j].startswith("### "))
+            heading = lines[j][4:] + " and rows"
+            lines[j] = "### " + heading
+            path.write_text("\n".join(lines), encoding="utf-8")
             commit_all(root, "the change")
-            self.assertEqual(refusal(root, "v2.0.0"), "CHANGELOG.md: v2.0.0: the section is empty")
+            self.assertEqual(refusal(root, VERSION),
+                             "CHANGELOG.md: %s: %s is not one of Engine, Rows, "
+                             "Patches, Agents, Rules, Documentation" % (VERSION, heading))
+        with tempfile.TemporaryDirectory() as td:
+            root = git_repo(Path(td))
+            path = root / "CHANGELOG.md"
+            lines = path.read_text(encoding="utf-8").split("\n")
+            path.write_text("\n".join(lines[:lines.index("## " + VERSION) + 1]), encoding="utf-8")
+            commit_all(root, "the change")
+            self.assertEqual(refusal(root, VERSION), "CHANGELOG.md: %s: the section is empty" % VERSION)
         with tempfile.TemporaryDirectory() as td:
             root = git_repo(Path(td))
             path = root / "licenses" / "obra--superpowers.txt"
             path.write_text(path.read_text(encoding="utf-8") + "one more line\n", encoding="utf-8")
-            self.assertEqual(refusal(root, "v2.0.0"),
+            self.assertEqual(refusal(root, VERSION),
                              "uncommitted changes: licenses/obra--superpowers.txt")
             commit_all(root, "the change")
-            self.assertEqual(refusal(root, "v2.0.0"),
+            self.assertEqual(refusal(root, VERSION),
                              "starters/THIRD-PARTY-NOTICES.md is not current: "
                              "run python build_release.py --write-notices")
         with tempfile.TemporaryDirectory() as td:
             root = git_repo(Path(td))
             drop_description(root)
             commit_all(root, "the change")
-            self.assertEqual(refusal(root, "v2.0.0"),
+            self.assertEqual(refusal(root, VERSION),
                              "skills/model-config-sync: frontmatter has no description")
         with tempfile.TemporaryDirectory() as td:
             root = git_repo(Path(td), tags=())
-            git_run(root, "tag", "v2.0.0")
-            self.assertEqual(refusal(root, "v2.0.0"),
+            git_run(root, "tag", VERSION)
+            self.assertEqual(refusal(root, VERSION),
                              "no earlier release tag: fetch the tags (git fetch --tags)")
         with tempfile.TemporaryDirectory() as td:
             root = git_repo(Path(td))
@@ -486,7 +576,7 @@ class TestCheckTag(unittest.TestCase):
             root = git_repo(Path(td))
             git_run(root, "checkout", "-q", "--orphan", "flat")
             commit_all(root, "the same files, no parent")
-            self.assertEqual(refusal(root, "v2.0.0"), "v2.0.0 does not descend from v1.10.0")
+            self.assertEqual(refusal(root, VERSION), "%s does not descend from v1.10.0" % VERSION)
 
 
 class TestMain(unittest.TestCase):
@@ -505,8 +595,9 @@ class TestMain(unittest.TestCase):
             root = tree(Path(td))
             path = root / "CHANGELOG.md"
             text = path.read_text(encoding="utf-8")
-            path.write_text(text.replace("## v2.0.0\n", "## v0.0.0\n"), encoding="utf-8")
-            self.assertEqual(self.refusal(root, "dev"), "error: CHANGELOG.md has no section for v2.0.0\n")
+            path.write_text(text.replace("## %s\n" % VERSION, "## v0.0.0\n"), encoding="utf-8")
+            self.assertEqual(self.refusal(root, "dev"),
+                             "error: CHANGELOG.md has no section for %s\n" % VERSION)
             path.write_text(text, encoding="utf-8")
             notices = root / "starters" / "THIRD-PARTY-NOTICES.md"
             kept = notices.read_bytes()
@@ -525,7 +616,7 @@ class TestMain(unittest.TestCase):
             for argv in (["--write-notices", "x"], ["--help"], ["-v"], ["dev", "--check-tag"]):
                 self.assertEqual(self.refusal(root, *argv),
                                  "error: usage: build_release.py [<version>] | --write-notices | "
-                                 "--check-tag <tag>\n")
+                                 "--check-tag <tag> | --check-starters\n")
 
 
 class TestChangelog(unittest.TestCase):

@@ -1,4 +1,5 @@
 """The apply of a plan, one item at a time."""
+import hashlib
 import json
 import os
 import sys
@@ -6,8 +7,9 @@ from typing import List, Mapping, Optional
 
 from .base import _has_entries, copytree, fs, make_scratch, posix_dirname, reason_of, rename_retry, rm_f, rmtree
 from .tree import read_disk, tree_hash
-from .target import FleetError, LockLine, Target, read_lock, write_fleet_file, write_lock
+from .target import FleetError, LockLine, Target, read_lock, write_fleet_bytes, write_fleet_file, write_lock
 from .sources import materialize
+from .state import REJECTED, make_patch
 from .plan import CONTENT_ACTIONS, Planner
 
 
@@ -260,6 +262,8 @@ class Applier:
         dest = self.t.root + '/' + item['dest']
         new, backup = self.work + '/new/' + name, self.work + '/backup/' + name
         s = next(s for s in self.planner.checker.states() if s.name == name)
+        patch_path = self.t.patches_dir + '/' + name + '.patch'
+        written: Optional[bytes] = None
         scratch = make_scratch(self.engine.tmp_root, 'apply')
         try:
             try:
@@ -270,6 +274,20 @@ class Applier:
                 return
             if not _same_copy(scratch + '/new', new):
                 self._fail(item, 'the copy in the work area does not match the new copy, nothing changed')
+                return
+            # The patch file is written after the lock line (step 6.7). Its bytes are fixed here,
+            # read from the copy that was built, and must be the planned ones (ADR-008). The patch
+            # of a --no-patch item is set aside: an older .rejected file refuses the item.
+            if item['patch']['state'] == 'merges':
+                written = make_patch(self.planner._base_tree(s, item['action'])[0].entries,
+                                     read_disk(scratch + '/new', self.planner.base_name(s)),
+                                     self.engine.tmp_root) or None
+                if (hashlib.sha256(written).hexdigest() if written is not None else None) != item['patch']['writes']:
+                    self._fail(item, 'the patch the item would write is not the planned one, nothing changed'
+                               ' - run --plan again')
+                    return
+            elif item['patch']['state'] == 'dropped' and os.path.lexists(fs(patch_path + REJECTED)):
+                self._fail(item, '%s.patch.rejected exists - remove or rename it first, nothing changed' % name)
                 return
             self._state(item, 3)
             if os.path.lexists(fs(dest)) != (item['live'] is not None):
@@ -308,6 +326,7 @@ class Applier:
                            else 'could not apply the item - %s' % reason_of(e))
                 self._rollback(item, dest, backup, aside, placed)
                 return
+            written_ok = self._write_patch(item, written)
             self._state_after_lock(item, 7)
             if aside:
                 # backup/ goes whole: it holds this item's copy alone, the one before it went at
@@ -328,7 +347,35 @@ class Applier:
                 rmtree(scratch)
             except OSError:
                 print('apply: could not remove %s - a later --clean removes it' % scratch, file=sys.stderr)
-        self._done(item)
+        if written_ok:
+            self._done(item)
+
+    def _write_patch(self, item: Mapping, written: Optional[bytes]) -> bool:
+        """§9 step 6.7, after the lock line: a patch that merged is written again against the new
+        tree, or removed when the merge leaves no edit; the patch of a --no-patch item is renamed
+        .rejected. The copy and the lock line stay as they are, so a failure is named with what is
+        left to do by hand, and the item is not done."""
+        state = item['patch']['state']
+        if state not in ('merges', 'dropped'):
+            return True
+        path = self.t.patches_dir + '/' + item['name'] + '.patch'
+        try:
+            if state == 'merges':
+                if written is None:
+                    rm_f(path)
+                else:
+                    os.makedirs(fs(self.t.patches_dir), exist_ok=True)
+                    write_fleet_bytes(path, written)
+            elif os.path.lexists(fs(path)):
+                msg = rename_retry(path, path + REJECTED)
+                if msg is not None:
+                    raise OSError(msg)
+        except OSError as e:
+            left = 'run --snapshot %s' % item['name'] if state == 'merges' else 'rename it to %s%s' % (path, REJECTED)
+            self._fail(item, 'could not %s the patch file - %s; the copy and the lock line are written: %s'
+                       % ('write' if state == 'merges' else 'rename', reason_of(e), left))
+            return False
+        return True
 
     def _lock_line(self, item: Mapping) -> LockLine:
         to = item['to']

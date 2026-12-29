@@ -71,7 +71,7 @@ def cmd_status(args: Args, engine: Engine) -> int:
 
 
 def cmd_plan(args: Args, engine: Engine) -> int:
-    return engine.cmd_plan(engine.target, args.install, args.format)
+    return engine.cmd_plan(engine.target, args.install, args.format, args.no_patch)
 
 
 def cmd_diff(args: Args, engine: Engine) -> int:
@@ -95,7 +95,7 @@ def cmd_verify_engine(args: Args, engine: Engine) -> int:
 
 
 def cmd_apply(args: Args, engine: Engine) -> int:
-    return engine.cmd_apply(engine.target, args.plan_id, args.install, args.names)
+    return engine.cmd_apply(engine.target, args.plan_id, args.install, args.names, args.no_patch)
 
 
 def cmd_lint(args: Args, engine: Engine) -> int:

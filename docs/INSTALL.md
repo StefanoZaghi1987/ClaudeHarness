@@ -41,7 +41,7 @@ Three words come back in every section:
 
 - A **row** is one skill, one agent, one rule or one shared directory that the engine keeps in step with its source.
 - `fleet/`, inside the target, holds the state of the target. You write `fleet/manifest.tsv`, which declares the rows. The engine writes `fleet/lock.tsv`, which records the installed commit of each row.
-- A **starter** is a ready `fleet/`. `starters/harness` declares the harness: four agents, one rule and two skills.
+- A **starter** is a ready `fleet/`. The repository ships two: `starters/harness` declares the seven rows of the harness; `starters/author` declares the fleet of the author: 45 third-party rows, 14 of them with a local edit as a patch, and the harness rows.
 
 Every command starts with its name (`--init`, `--plan`), and the options follow it. `--target user` is `$CLAUDE_CONFIG_DIR`, or `~/.claude` when that variable is unset. When Claude Code runs the commands for you, give `--refresh`, `--apply` and `--migrate` the maximum tool timeout.
 
@@ -98,6 +98,8 @@ git clone https://github.com/StefanoZaghi1987/ClaudeHarness.git ~/claude-harness
 ## Install for yourself
 
 This installs the harness into `~/.claude`, for every session on the computer. If your `~/.claude` holds a v1.x install, go to [Upgrade from v1.x](UPGRADE-FROM-V1.md) instead.
+
+The commands of this page install `starters/harness`. To install the fleet of the author instead, write `starters/author` in its place; [Getting started](../README.md#getting-started) says who each starter is for.
 
 POSIX shell:
 
@@ -159,7 +161,7 @@ $target = "$HOME\my-project\.claude"
 & $engine --apply --install --plan-id <id> --target $target
 ```
 
-Commit `.claude/fleet/` with the project: it holds the rows, their commits and your local edits. Commit the installed files too when a clone must work at once. When they are not in the clone, [get the engine](#get-the-engine) and run the same commands without `--init`: each row comes back at its locked commit. When a source has a newer version of a row than the lock, `--apply` exits with 1 after it installs every row. After the apply, such a row is `update-available`, and a new plan updates it. If your patch does not fit the newer version, the row is `patch-rejects`, and a plan holds it until you resolve it.
+Commit `.claude/fleet/` with the project: it holds the rows, their commits and your local edits. Commit the installed files too when a clone must work at once. When they are not in the clone, [get the engine](#get-the-engine) and run the same commands without `--init`: each row comes back at its locked commit. When a source has a newer version of a row than the lock, `--apply` exits with 1 after it installs every row. After the apply, such a row is `update-available`, and a new plan updates it. If your patch conflicts with the newer version, the row is `patch-rejects`, and a plan holds it until you resolve it; [Common problems](#common-problems) has the way out.
 
 The project now has its own engine. There are three ways to run it, and each one updates this project only:
 
@@ -263,7 +265,7 @@ sh "$engine" --apply --plan-id <id> --target user
 & $engine --apply --plan-id <id> --target user
 ```
 
-The plan replays your local edits onto the new version. `--diff <name> --incoming` shows what the plan writes for one row. When the changelog names a new row, add its line to the manifest and use `--install` with `--plan` and `--apply`.
+The plan replays your local edits onto the new version. A change of the new version in another part of a file merges with the edit, and the apply writes the patch again against the new version. A change in the same lines, or in the line beside them, is a conflict: the row is `patch-rejects`, and the plan holds it until you resolve it; [Common problems](#common-problems) has the way out. `--diff <name> --incoming` shows what the plan writes for one row, a held row included. When the changelog names a new row, add its line to the manifest and use `--install` with `--plan` and `--apply`.
 
 To follow the newest release without this edit, write `@master` in place of `@v<version>`: `master` gets one commit for each release. Then `--refresh` finds a new release, and `--plan` shows it.
 
@@ -289,7 +291,7 @@ $engine = "$HOME\claude-harness\skills\skills-resync\scripts\resync.cmd"
 & $engine --apply --install --plan-id <id> --target user
 ```
 
-Each row comes back at its locked commit, with your patch and its regime. When a source has a newer version of a row than the lock, `--apply` exits with 1 after it installs every row. After the apply, such a row is `update-available`, and a new plan updates it. If your patch does not fit the newer version, the row is `patch-rejects`, and a plan holds it until you resolve it. Copy by hand only what no row covers: `--check` on the old computer lists those skills, agents and rules as `UNMAPPED`.
+Each row comes back at its locked commit, with your patch and its regime. When a source has a newer version of a row than the lock, `--apply` exits with 1 after it installs every row. After the apply, such a row is `update-available`, and a new plan updates it. If your patch conflicts with the newer version, the row is `patch-rejects`, and a plan holds it until you resolve it; [Common problems](#common-problems) has the way out. Copy by hand only what no row covers: `--check` on the old computer lists those skills, agents and rules as `UNMAPPED`.
 
 ## Remove the harness
 
@@ -309,7 +311,9 @@ The engine has no uninstall command. Every file that it wrote is at the destinat
 | `init: … exists` | The target has a `fleet/` already. | Leave out `--init`, and go on with `--refresh`. |
 | exit code 2 and the usage text | The command is not the first argument, or an option is wrong. | Write the command first, for example `--plan --target user`. |
 | `refresh-needed` | The cache lacks something, or the manifest changed after the last refresh. | Run `--refresh`, then make a new plan. |
-| `conflict` | A file of yours is at the place of the row. | Move it away and plan again. To keep it, use `--adopt <name> --at <commit>`, then `--snapshot <name>`. |
+| `update-available` right after an install | An install gives the commits that the starter was tested with; upstream has moved since. | Run `--refresh`, then `--plan` and `--apply` without `--install`. |
+| `conflict` | A file of yours is at the place of the row. | Move it away and plan again. To keep it, use `--adopt <name> --at <commit>` (it records the commit that your copy comes from), then `--snapshot <name>`. |
+| `patch-rejects` | Your patch conflicts with the new version of the row. | `--diff <name> --incoming` shows the merge with its markers. `--plan --no-patch <name>` and `--apply --plan-id <id> --no-patch <name>` take the row without the edit; repeat `--no-patch` for each row. Edit the new copy, then run `--snapshot <name>`. |
 | `plan changed since it was shown` | Something changed after the plan, or `--install` is on only one of the two commands. | Run `--plan` again, read it, and use the new id. |
 | `apply lock is held` | Another run works on the target, or a stopped run left the lock. | Do what the message says. The engine never removes the lock. |
 | `KEPT:` or a blocker | A stopped apply left the previous copy of a row. | Follow the text of the message, then plan again. |

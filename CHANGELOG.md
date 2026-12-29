@@ -2,6 +2,33 @@
 
 There is one section per release, and the newest is first. The subsections group the changes by kind. The tag has the date.
 
+## v2.1.0
+
+This release keeps a local edit alive across an upstream change, and ships two starters. An install of v2.0.0 needs no migration: to take this release, update the harness rows to `@v2.1.0` as [INSTALL.md](docs/INSTALL.md#take-a-new-release) says. Everything else is a choice:
+
+- The newest upstream of the third-party rows takes one more plan, in update mode: `--refresh`, then `--plan` and `--apply` without `--install`.
+- A row that is `patch-rejects` takes the repair path. An install of v2.0.0 takes two plans for it: the update brings the engine of v2.1.0 first, and only that engine knows `--no-patch`.
+
+### Engine
+
+- A patch is replayed onto a new version as a three-way merge: the locked tree, that tree plus the patch, and the new tree. A change of the new version in another part of a file merges; before, one changed line refused the whole patch. After a clean merge, the apply writes the patch again against the new locked tree, and removes it when no edit is left, because upstream made the same edit (ADR-017).
+- `--plan` and `--apply` take `--no-patch <name>…`, the option repeated once per name: the named rows move without their saved edit, and the apply renames the patch to `<name>.patch.rejected`. `--snapshot <name>` removes that file when it writes the new patch (ADR-017).
+- `--diff <name> --incoming` also shows a row held as `patch-rejects`: the merged tree, conflict markers included.
+- `python build_release.py --check-starters` installs each starter into a scratch target and reports the third-party rows that are behind upstream or whose patch rejects there. The workflow `fleet-drift.yml` runs it every week, and by hand (ADR-019).
+
+### Rows
+
+- The repository ships two starters (ADR-018): `starters/harness`, the seven rows of the harness, and `starters/author`, the fleet of the author. `starters/author` is a configuration to install, and the quick start says who each one is for.
+- The lock of `starters/author` names the newest upstream commit of every third-party row: 17 rows moved since v2.0.0. An install gives the commits that the starter was tested with, and one more plan brings the newest.
+
+### Patches
+
+- The 14 local edits of `starters/author` are all written by `--snapshot`, in one format. The three that rejected on the newest upstream (`idea-refine`, `executing-plans`, `subagent-driven-development`) are reworked on it, and one edit is added, on `brainstorming`.
+
+### Documentation
+
+- `docs/SPEC-fleet-targets.md` is gone: `docs/ENGINE.md` takes its whole body, with the same section numbers (ADR-020). The glossary defines *three-way merge* and *conflict*. The README and INSTALL.md describe the two starters, the freshness of an install and the repair path.
+
 ## v2.0.0
 
 This release rebuilds the harness around one engine that manages the fleet of one target. A reader who upgrades from v1.7.0 gets:

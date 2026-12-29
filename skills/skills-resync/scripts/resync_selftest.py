@@ -1329,6 +1329,18 @@ def t_init_from_starter(ctx):
           'a manifest that names an unknown marketplace was not refused (P18): exit %d, stderr %r' % (rc, err))
     check(not os.path.lexists(eng.fs(root2 + '/fleet')) and os.listdir(eng.fs(root2)) == [],
           'a refused --init left fleet/ or fleet.new-* behind: %r' % (os.listdir(eng.fs(root2)),))
+    # A patch a --no-patch apply set aside in the kit stays in the kit: a target made from the
+    # starter opens without a .patch.rejected, which --check would list and --no-patch refuse.
+    rj = eng.canonical_path(ctx.mkdir('ini/rejected'))
+    ctx.write('ini/rejected/manifest.tsv', b'# format 1\na\tp@m\tskills/a\t-\n')
+    ctx.write('ini/rejected/marketplaces.tsv', b'm\thttps://x/m\tmain\n')
+    ctx.write('ini/rejected/patches/a.patch', b'patch\n')
+    ctx.write('ini/rejected/patches/a.patch.rejected', b'patch\n')
+    root4 = eng.canonical_path(ctx.mkdir('ini/missing4')) + '/.claude'
+    rc, out, err = ctx.run('--init', '--target', root4, '--from', rj)
+    check(rc == 0 and err == '', '--init of a starter with a .patch.rejected: exit %d, stdout %r, stderr %r' % (rc, out, err))
+    got = sorted(os.listdir(eng.fs(root4 + '/fleet/patches')))
+    check(got == ['a.patch'], 'a .patch.rejected of the starter traveled into the target: %r' % (got,))
     # An I/O failure is a refusal, never a traceback (D1): a target path that is an existing
     # file (refused by name, so the text does not follow the locale of the system message), and
     # a starter entry that cannot be copied (copytree patched to fail, restored in finally),
@@ -1342,7 +1354,7 @@ def t_init_from_starter(ctx):
     root3 = eng.canonical_path(ctx.mkdir('ini/missing3')) + '/.claude'
     real_copytree = eng.copytree
 
-    def failing_copytree(src, dst):
+    def failing_copytree(src, dst, ignore=None):
         raise OSError(13, 'Permission denied')
 
     eng.copytree = failing_copytree
@@ -2429,7 +2441,8 @@ def t_states_ok(ctx):
 
 def t_states_update(ctx):
     # §6 steps 6 and 7: a new upstream commit is update-available with both commits in the detail;
-    # a patch that does not replay on the new tree is patch-rejects; a live flag that differs from
+    # a patch that neither replays on the new tree nor merges with it (t_states_merge) is
+    # patch-rejects; a live flag that differs from
     # the declaration is regime-drift; an upstream change of only its flag line is regime-drift
     # under regime upstream (P6: the declared flag is the newest tree's).
     eng = ctx.eng
@@ -2454,7 +2467,7 @@ def t_states_update(ctx):
           and st['a'].detail == '%s -> %s' % (c1[:12], c2[:12]) and st['a'].live == eng.tree_hash(agent, name='a.md'),
           'a new upstream commit is not update-available with both commits: %r' % (st['a'],))
     check(st['demo'].state == 'patch-rejects' and eng.BUCKETS[st['demo'].state] == 'REVIEW' and c2[:12] in st['demo'].detail,
-          'a patch that does not replay on the new tree is not patch-rejects: %r' % (st['demo'],))
+          'a patch that conflicts with the new tree is not patch-rejects: %r' % (st['demo'],))
     # The flag removed by hand under a slash declaration.
     root2, repo2 = fleet_world(ctx, 'su2', git_row(ctx, 'su2', 'demo', regime='slash')
                                + git_row(ctx, 'su2', 'a', 'agents/a.md', 'agents/a.md'))
@@ -2527,6 +2540,96 @@ def t_replay_inside_git_repo(ctx):
     check(eng.replay([('f.txt', b'one\r\n', False)], patch.replace(b'\n', b'\r\n'), tmp) == [('f.txt', b'two\n', False)],
           'replay did not fold the CRLF of the entries or of the patch')
     check(os.listdir(eng.fs(tmp)) == [], 'replay left its scratch directory behind: %r' % (os.listdir(eng.fs(tmp)),))
+
+
+def t_merge_three_way(ctx):
+    # §3.6 three-way merge, per file: base is the tree the patch was written against, patched the
+    # same tree with the patch, newest the tree an item would write. Text is LF-folded. newest equal
+    # to base gives the patched file and patched equal to base the newest one (a file added,
+    # changed or deleted on one side), and three different contents give git merge-file --diff3:
+    # merged when the changes are apart, a conflict when they touch (the same line edited on both
+    # sides, the line under it edited, a line added next to it). A file both sides add with another
+    # content, a binary file changed on both sides and a file deleted on one side changed on the
+    # other are conflicts. The entries are the best effort: the markers of git where lines meet,
+    # the patched file where no merge is possible or where git merge-file fails, with the bit of
+    # the side that changed it (the bit has two values, so both sides that change it agree).
+    # The refusals of replay hold. patched() replays first and merges only against another tree.
+    eng = ctx.eng
+    tmp = ctx.mkdir('mrg')
+    base = b'a\nb\nc\nd\ne\nf\ng\n'
+    edit = base.replace(b'\nd\n', b'\nD\n')
+    apart = base.replace(b'\ng\n', b'\nG\n')
+    merged = apart.replace(b'\nd\n', b'\nD\n')
+
+    def f(data: bytes, executable: bool = False) -> list:
+        return [('f', data, executable)]
+
+    def merge(b, o, n):
+        return eng.merge(b, o, n, tmp)
+
+    check(merge(f(base), f(edit), f(base)) == (f(edit), []), 'a file only the patch changed is not the patched one')
+    check(merge(f(base), f(base), f(apart, True)) == (f(apart, True), []),
+          'a file only upstream changed is not the newest one, executable bit included')
+    check(merge(f(base), f(base), []) == ([], []), 'a file upstream deleted is not deleted')
+    check(merge(f(base), [], f(base)) == ([], []), 'a file the patch deleted is not deleted')
+    check(merge([], f(b'n\n'), f(b'n\n')) == (f(b'n\n'), []), 'a file both sides add alike is a conflict')
+    check(merge(f(base), f(edit), f(edit)) == (f(edit), []), 'the same edit on both sides is a conflict')
+    check(merge(f(base), [], []) == ([], []), 'the same deletion on both sides is a conflict')
+    got, conflicts = merge(f(base), f(edit), f(apart))
+    check(got == f(merged) and conflicts == [], 'changes apart do not merge: %r %r' % (got, conflicts))
+    got, conflicts = merge(f(base), f(edit), f(apart.replace(b'\n', b'\r\n')))
+    check(got == f(merged) and conflicts == [], 'the sides are not LF-folded before the merge: %r %r' % (got, conflicts))
+    got, conflicts = merge(f(base), f(edit, True), f(apart))
+    check((got, conflicts) == (f(merged, True), []), 'the bit the patch set is lost in a merge: %r %r' % (got, conflicts))
+    got, conflicts = merge(f(base), f(edit), f(apart, True))
+    check((got, conflicts) == (f(merged, True), []), 'the bit upstream set is lost in a merge: %r %r' % (got, conflicts))
+    got, conflicts = merge(f(base), f(edit, True), f(apart, True))
+    check((got, conflicts) == (f(merged, True), []),
+          'a bit that both sides set is a conflict: %r %r' % (got, conflicts))
+
+    def failing_merge_file(real):
+        def git(args, **kw):
+            # git merge-file that cannot open a side: exit 255 (an error, not a conflict), the
+            # text in stdout where merge_stderr puts it.
+            if 'merge-file' in args:
+                return subprocess.CompletedProcess(args, 255, stdout=b'error: could not open ours: No such file or directory\n')
+            return real(args, **kw)
+        return git
+
+    with patched(eng, 'git', failing_merge_file):
+        got, conflicts = merge(f(base), f(edit), f(apart))
+    check(conflicts == ['f'] and got == f(edit), 'a merge-file that fails does not keep the patched file: %r %r'
+          % (got, conflicts))
+    for label, theirs, letter in (
+            ('the same line edited on both sides', base.replace(b'\nd\n', b'\nX\n'), b'X'),
+            ('the line under the edited one edited', base.replace(b'\ne\n', b'\nE\n'), b'E'),
+            ('a line added next to the edited one', base.replace(b'c\nd\n', b'c\nX\nd\n'), b'X')):
+        got, conflicts = merge(f(base), f(edit), f(theirs))
+        data = got[0][1] if len(got) == 1 else b''
+        check(conflicts == ['f'] and b'<<<<<<<' in data and b'>>>>>>>' in data and b'\nD\n' in data
+              and b'\n%s\n' % letter in data, '%s is not a conflict with both sides kept: %r %r' % (label, got, conflicts))
+    for label, b, o, n in (
+            ('a file both sides add with another content', [], f(b'one\n'), f(b'two\n')),
+            ('a binary file changed on both sides', f(b'\0\x01\n'), f(b'\0\x02\n'), f(b'\0\x03\n')),
+            ('a file the patch deleted and upstream changed', f(base), [], f(apart)),
+            ('a file upstream deleted and the patch changed', f(base), f(edit), [])):
+        got, conflicts = merge(b, o, n)
+        check(conflicts == ['f'] and got == o, '%s is not a conflict that keeps the patched file: %r %r' % (label, got, conflicts))
+    check(merge(f(base), f(edit), [('f', eng.LINK_MARK + b'target', False)]) == (None, [])
+          and merge(f(base), [('.git/x', b'x\n', False)], f(base)) == (None, []),
+          'a side with a link or an unsafe path is merged')
+    patch = b'diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,7 +1,7 @@\n a\n b\n c\n-d\n+D\n e\n f\n g\n'
+    check(eng.patched(f(base), patch, f(base), tmp) == (f(edit), 'replays', []),
+          'a patch that git apply takes is not replayed')
+    check(eng.patched(f(apart), patch, f(base), tmp) == (f(merged), 'merges', []),
+          'a patch that git apply refuses on the new tree is not merged against the locked tree')
+    check(eng.patched(f(apart), patch, None, tmp) == (None, '', [])
+          and eng.patched(f(apart), patch, f(apart), tmp) == (None, '', []),
+          'a patch is merged without a locked tree, or against the tree of the item itself')
+    got, how, conflicts = eng.patched(f(base.replace(b'\ne\n', b'\nE\n')), patch, f(base), tmp)
+    check(how == 'merges' and conflicts == ['f'] and b'<<<<<<<' in got[0][1],
+          'a conflicting merge does not give the best effort with its file: %r %r' % (got, conflicts))
+    check(os.listdir(eng.fs(tmp)) == [], 'merge left its scratch directory behind: %r' % (os.listdir(eng.fs(tmp)),))
 
 
 def t_states_adopt_move(ctx):
@@ -4029,7 +4132,8 @@ def t_diff_incoming(ctx):
     # install diffs against an empty tree, so every line is an addition; an update shows the
     # upstream change with the patch applied and none of the patch itself; a file row diffs
     # its one file. The plan is install mode's, so an INSTALL row is an item here; a held row
-    # is refused, and an unknown name keeps the refusal of --diff.
+    # is refused (a row held as patch-rejects is t_diff_incoming_held), and an unknown name
+    # keeps the refusal of --diff.
     eng = ctx.eng
     root, repo, c1, c2, remote = held_world(ctx, 'di')
     env = {'SKILLS_RESYNC_CACHE': ctx.path('di/cache')}
@@ -4152,6 +4256,331 @@ def t_apply_update_with_patch(ctx):
     st = states(state_checker(ctx, 'au', root))
     check(st['up'].state == 'local-only' and st['rn'].state == 'renamed' and work_entries(eng, root) == [],
           'the row after the update is not local-only, or the named apply touched another row: %r' % (st,))
+
+
+# --- S3: the three-way merge (§3.6) and --no-patch ----------------------------------------------------
+# What upstream does to LONG after the patch d → LOCAL. git apply refuses the patch on each one.
+APART = LONG.replace(b'\ng\n', b'\nG\n')            # a context line of the patch: merges
+MERGED_APART = APART.replace(b'\nd\n', b'\nLOCAL\n')
+SAME_LINE = LONG.replace(b'\nd\n', b'\nD\n')        # the line the patch edits: a conflict
+NEXT_LINE = LONG.replace(b'\ne\n', b'\nE\n')        # the line under it: a conflict
+
+
+def merge_world(ctx, rel: str, v2: bytes) -> Tuple[str, str, str, str]:
+    """The world of the merge fixtures: the directory row demo, locked at c1 (LONG) with the patch
+    d → LOCAL on its live copy; then v2 on the upstream and one --refresh. Returns (root,
+    repository, c1, c2)."""
+    eng = ctx.eng
+    root, repo = fleet_world(ctx, rel, git_row(ctx, rel, 'demo'), files=LONG_FILES)
+    c1 = head(ctx, repo, 'main')
+    commit_files(ctx, rel + '/repo', {'skills/demo/SKILL.md': v2}, 'v2')
+    check(refresh_world(ctx, rel, root) == 0, 'the second --refresh of %s failed' % rel)
+    install(ctx, rel, root, 'skills/demo', commit=c1)
+    put(eng, root + '/skills/demo/SKILL.md', LOCAL_LONG)
+    put(eng, root + '/fleet/patches/demo.patch', patch_of(ctx, rel, {'SKILL.md': LONG}, {'SKILL.md': LOCAL_LONG}))
+    write_lock(ctx, root, lock_text(ctx, rel, [('demo', 'skills/demo', 'skills/demo', c1)]))
+    return root, eng.canonical_path(repo), c1, head(ctx, repo, 'main')
+
+
+def t_states_merge(ctx):
+    # §6 step 6 with the three-way merge of §3.6. When upstream changes a context line of the
+    # patch, or makes the same edit as the patch, the patch merges onto the new tree and the row
+    # is update-available. When upstream edits the line the patch edits, or a line next to it,
+    # the merge conflicts and the row is patch-rejects with the file named. With the commit - there
+    # is no tree to merge against: the replay alone counts.
+    eng = ctx.eng
+    for rel, v2 in (('tma', APART), ('tms', LOCAL_LONG)):
+        root, repo, c1, c2 = merge_world(ctx, rel, v2)
+        st = states(state_checker(ctx, rel, root))['demo']
+        check(st.state == 'update-available' and eng.BUCKETS[st.state] == 'UPDATE'
+              and st.detail == '%s -> %s' % (c1[:12], c2[:12]),
+              'a patch that merges onto the new tree is not update-available (%s): %r' % (rel, st))
+    for rel, v2 in (('tmx', SAME_LINE), ('tmn', NEXT_LINE), ('tmi', LONG.replace(b'c\nd\n', b'c\nX\nd\n'))):
+        root, repo, c1, c2 = merge_world(ctx, rel, v2)
+        st = states(state_checker(ctx, rel, root))['demo']
+        check(st.state == 'patch-rejects' and eng.BUCKETS[st.state] == 'REVIEW'
+              and st.detail == 'the patch conflicts with %s in SKILL.md' % c2[:12],
+              'a patch that conflicts with the new tree is not patch-rejects with its file (%s): %r' % (rel, st))
+    root, repo, c1, c2 = merge_world(ctx, 'tmd', APART)
+    env = {'SKILLS_RESYNC_CACHE': ctx.path('tmd/cache')}
+    rc, out, err = ctx.run('--drop-commit', 'demo', '--target', root, env=env)
+    check(rc == 0, '--drop-commit of tmd failed: %r %r' % (out, err))
+    st = states(state_checker(ctx, 'tmd', root))['demo']
+    check(st.state == 'patch-rejects' and st.detail == 'the patch does not replay onto %s' % c2[:12],
+          'with the commit - a patch that only merges is not patch-rejects: %r' % (st,))
+
+
+def t_plan_merge(ctx):
+    # §8 patch of an item whose patch merges: state merges, the hash of the patch read and writes,
+    # the hash of the patch the apply writes (the new copy against the new tree, what --snapshot
+    # writes after the apply), None when upstream made the same edit and no patch is left. A
+    # conflict holds the row as patch-rejects with the file named. --no-patch takes a row without
+    # its patch, on a held row and on a row whose patch replays; the names are part of the plan id;
+    # a row without a patch, an unknown name and a row whose item is neither an install nor an
+    # update refuse --plan and --apply. The option repeats, one name each.
+    eng = ctx.eng
+    root, repo, c1, c2 = merge_world(ctx, 'pma', APART)
+    url = eng.canonical_url(repo)
+    item = item_of(plan_of(ctx, 'pma', root), 'demo')
+    written = patch_of(ctx, 'pma', {'SKILL.md': APART}, {'SKILL.md': MERGED_APART})
+    check((item['action'], item['patch']['state'], item['risk'], item['files']) ==
+          ('update', 'merges', ['local-source', 'patch'], {'added': [], 'changed': ['SKILL.md'], 'removed': []}),
+          'an item whose patch merges is wrong: %r' % (item,))
+    check(item['patch'] == {'state': 'merges', 'hash': hashlib.sha256(
+        file_bytes(eng, root + '/fleet/patches/demo.patch')).hexdigest(),
+        'writes': hashlib.sha256(written).hexdigest()},
+          'the patch of a merging item does not carry the hashes of the patch read and of the one written: %r'
+          % (item['patch'],))
+    rc, out, err = plan_run(ctx, 'pma', root)
+    check(rc == 0 and '| demo | update | %s | %s → %s | merges | auto | local-source, patch |\n' % (url, c1[:7], c2[:7]) in out,
+          'the table line of a merging item is wrong:\n%s' % out)
+    item = item_of(plan_of(ctx, 'pmi', merge_world(ctx, 'pmi', LOCAL_LONG)[0]), 'demo')
+    check(item['patch']['state'] == 'merges' and item['patch']['writes'] is None
+          and item['files'] == {'added': [], 'changed': [], 'removed': []},
+          'an edit upstream made identically does not merge to the new tree without a patch: %r' % (item,))
+    # A conflict holds the row; --no-patch makes it an update without the edit.
+    root, repo, c1, c2 = merge_world(ctx, 'pmc', SAME_LINE)
+    url = eng.canonical_url(repo)
+    plan = plan_of(ctx, 'pmc', root)
+    check(plan['items'] == [] and plan['held'] == [
+        {'name': 'demo', 'state': 'patch-rejects', 'reason': 'the patch conflicts with %s in SKILL.md' % c2[:12]}],
+        'a conflicting patch does not hold the row with its file: %r' % (plan['held'],))
+    dropped = plan_json(ctx, 'pmc', root, '--no-patch', 'demo')
+    item = item_of(dropped, 'demo')
+    check((item['action'], item['risk'], dropped['held']) == ('update', ['local-source', 'patch-drop'], [])
+          and item['patch'] == {'state': 'dropped', 'hash': hashlib.sha256(
+              file_bytes(eng, root + '/fleet/patches/demo.patch')).hexdigest()}
+          and item['files'] == {'added': [], 'changed': ['SKILL.md'], 'removed': []},
+          '--no-patch on a held row is not an update without the edit: %r' % (item,))
+    check(dropped['plan_id'] != plan['plan_id']
+          and plan_json(ctx, 'pmc', root, '--no-patch', 'DEMO')['plan_id'] == dropped['plan_id'],
+          '--no-patch is not part of the plan id, or a name in another case gives another id')
+    rc, out, err = plan_run(ctx, 'pmc', root, '--no-patch', 'demo')
+    check(rc == 0 and '| demo | update | %s | %s → %s | dropped | auto | local-source, patch-drop |\n' % (url, c1[:7], c2[:7]) in out,
+          'the table line of a dropped patch is wrong:\n%s' % out)
+    # A row whose patch replays, and the refusals.
+    root, repo, c1, c2, remote = held_world(ctx, 'pmr')
+    env = {'SKILLS_RESYNC_CACHE': ctx.path('pmr/cache')}
+    item = item_of(plan_json(ctx, 'pmr', root, '--no-patch', 'up'), 'up')
+    check(item['patch'] == {'state': 'dropped', 'hash': hashlib.sha256(file_bytes(eng, root + '/fleet/patches/up.patch')).hexdigest()}
+          and item['risk'] == ['local-source', 'patch-drop'] and item['files']['changed'] == ['SKILL.md'],
+          '--no-patch on a row whose patch replays is not an update without the edit: %r' % (item,))
+    for name, text in (('nosuch', ': no row with this name in the manifest'), ('un', ' has no patch')):
+        rc, out, err = ctx.run('--plan', '--no-patch', name, '--target', root, env=env)
+        check(rc == 1 and err == 'resync: --no-patch: %s%s\n' % (name, text) and out == 'target: %s (folder)\n' % root,
+              '--plan --no-patch %s is not refused: exit %d, %r %r' % (name, rc, out[:200], err))
+        rc, out, err = apply_run(ctx, 'pmr', root, 'none', '--no-patch', name)
+        check(rc == 1 and err == 'resync: --no-patch: %s%s\n' % (name, text),
+              '--apply --no-patch %s is not refused: exit %d, %r %r' % (name, rc, out[:200], err))
+    root, repo = fleet_world(ctx, 'pmn', git_row(ctx, 'pmn', 'demo'))
+    c = head(ctx, repo, 'main')
+    put(eng, install(ctx, 'pmn', root, 'skills/demo') + '/SKILL.md', LOCAL)
+    put(eng, root + '/fleet/patches/olddemo.patch', patch_of(ctx, 'pmn', {'SKILL.md': DEMO}, {'SKILL.md': LOCAL}))
+    write_lock(ctx, root, lock_text(ctx, 'pmn', [('olddemo', 'skills/demo', 'skills/demo', c)]))
+    rc, out, err = ctx.run('--plan', '--no-patch', 'demo', '--target', root, env={'SKILLS_RESYNC_CACHE': ctx.path('pmn/cache')})
+    check(rc == 1 and err == 'resync: --no-patch: demo is renamed, not an install or an update\n',
+          '--no-patch on a row whose item is a rename is not refused: %r' % (err,))
+    parse = eng.parse_args
+    a = parse(['--plan', '--no-patch', 'a', '--install', '--no-patch', 'b'])
+    check(a is not None and a.no_patch == ['a', 'b'] and a.install and a.names == [], 'parse_args misread a repeated --no-patch')
+    a = parse(['--apply', '--plan-id', 'i', 'a', '--no-patch', 'b'])
+    check(a is not None and a.names == ['a'] and a.no_patch == ['b'], 'parse_args misread --no-patch beside a name')
+    for argv in (['--plan', '--no-patch'], ['--plan', '--no-patch', 'a', '--no-patch'], ['--check', '--no-patch', 'a']):
+        check(parse(argv) is None, 'parse_args accepted %r' % (argv,))
+
+
+def t_diff_incoming_held(ctx):
+    # §7 --diff --incoming on a row held as patch-rejects: the best effort of the merge against
+    # the live copy, the conflict markers of git included, so both sides of each line in conflict
+    # are seen. Without a merge to show (the commit is -: no base), the reason of the held row is
+    # named. An update whose patch merges shows the upstream change with the patch on it; an edit
+    # upstream made identically shows nothing.
+    eng = ctx.eng
+    root, repo, c1, c2 = merge_world(ctx, 'dhh', SAME_LINE)
+    env = {'SKILLS_RESYNC_CACHE': ctx.path('dhh/cache')}
+    rc, out, err = ctx.run('--diff', 'demo', '--incoming', '--target', root, env=env)
+    lines = out.splitlines()
+    check(rc == 0 and err == '' and lines[:1] == ['target: %s (folder)' % root] and '+++ b/SKILL.md' in lines
+          and '+<<<<<<< ours' in lines and '+D' in lines and '+>>>>>>> theirs' in lines and '+||||||| base' in lines and ' LOCAL' in lines,
+          'the diff of a held row does not show the best effort of the merge:\n%s%s' % (out, err))
+    rc, out, err = ctx.run('--drop-commit', 'demo', '--target', root, env=env)
+    check(rc == 0, '--drop-commit of dhh failed: %r %r' % (out, err))
+    rc, out, err = ctx.run('--diff', 'demo', '--incoming', '--target', root, env=env)
+    check((rc, out, err) == (1, 'target: %s (folder)\n' % root, 'diff: demo: the patch does not replay onto %s\n' % c2[:12]),
+          'a held row without a merge to show: exit %d, %r %r' % (rc, out, err))
+    root, repo, c1, c2 = merge_world(ctx, 'dha', APART)
+    rc, out, err = ctx.run('--diff', 'demo', '--incoming', '--target', root, env={'SKILLS_RESYNC_CACHE': ctx.path('dha/cache')})
+    check(rc == 0 and err == '' and '\n-g\n' in out and '\n+G\n' in out and '\n+LOCAL\n' not in out and '\n-LOCAL\n' not in out,
+          'the diff of a merging update is not the upstream change with the patch on it:\n%s%s' % (out, err))
+    root, repo, c1, c2 = merge_world(ctx, 'dhi', LOCAL_LONG)
+    rc, out, err = ctx.run('--diff', 'demo', '--incoming', '--target', root, env={'SKILLS_RESYNC_CACHE': ctx.path('dhi/cache')})
+    check((rc, out, err) == (0, 'target: %s (folder)\n' % root, ''),
+          'the diff of an update that upstream made identically shows something: %r' % (out,))
+    # A lock-line name a renamed row claims is no row: the refusal of --diff, never a traceback.
+    root, repo, c1, c2, remote = held_world(ctx, 'dhr')
+    rc, out, err = ctx.run('--diff', 'oldrn', '--incoming', '--target', root, env={'SKILLS_RESYNC_CACHE': ctx.path('dhr/cache')})
+    check((rc, out, err) == (1, 'target: %s (folder)\n' % root, 'diff: oldrn: no row with this name in the manifest\n'),
+          'a lock-line name a renamed row claims: exit %d, stdout %r, stderr %r' % (rc, out, err))
+
+
+def t_apply_merge(ctx):
+    # §9 step 6.7 for an item whose patch merges: the new copy is the merge, the lock line names
+    # the new commit, and the patch is written again against the new tree, the bytes --snapshot
+    # writes after the apply; the row reads local-only. When upstream made the same edit, the
+    # patch is removed and the row reads identical. A patch that is not the planned one fails the
+    # item before anything is written. A patch file that cannot be written leaves the copy and the
+    # lock line, fails the item and names --snapshot, which then writes it.
+    eng = ctx.eng
+    root, repo, c1, c2 = merge_world(ctx, 'ama', APART)
+    env = {'SKILLS_RESYNC_CACHE': ctx.path('ama/cache')}
+    live, lock = root + '/skills/demo/SKILL.md', root + '/fleet/lock.tsv'
+    old_patch = file_bytes(eng, root + '/fleet/patches/demo.patch')
+    plan = plan_of(ctx, 'ama', root)
+    item = item_of(plan, 'demo')
+    engine, t = plan_engine(ctx, 'ama'), eng.Target(root=root, kind='folder')
+    wrong = dict(item, patch=dict(item['patch'], writes='0' * 64))
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        with engine.hold_lock(t):
+            applier = eng.Applier(engine, t, plan, eng.Planner(engine, t, eng.load_fleet(t), 'update'))
+            applier.run([wrong])
+    check(applier.failed == 1 and applier.applied == [] and work_entries(eng, root) == []
+          and file_bytes(eng, live) == LOCAL_LONG and eng.read_lock(lock)['demo'].commit == c1
+          and file_bytes(eng, root + '/fleet/patches/demo.patch') == old_patch,
+          'a patch that is not the planned one did not fail the item before any write')
+    rc, out, err = apply_run(ctx, 'ama', root, plan['plan_id'])
+    check(rc == 0 and err == '' and out.startswith('target: %s (folder)\n  demo: update done\napply: 1 applied, 0 failed\n' % root)
+          and out.endswith('apply: every applied row is OK\n'),
+          '--apply of an item whose patch merges: exit %d, stdout %r, stderr %r' % (rc, out[:300], err))
+    check(file_bytes(eng, live) == MERGED_APART, 'the new copy is not the merge: %r' % (file_bytes(eng, live),))
+    cache, url = state_cache(ctx, 'ama'), eng.canonical_url(repo)
+    check(eng.read_lock(lock)['demo'] == eng.LockLine(name='demo', dest='skills/demo', url=url, commit=c2, path='skills/demo',
+                                                       tree=cache.read_tree(url, c2, 'skills/demo').hash()),
+          'the lock line after the merge is wrong: %r' % (eng.read_lock(lock)['demo'],))
+    written = patch_of(ctx, 'ama', {'SKILL.md': APART}, {'SKILL.md': MERGED_APART})
+    check(file_bytes(eng, root + '/fleet/patches/demo.patch') == written
+          and hashlib.sha256(written).hexdigest() == item['patch']['writes'],
+          'the patch after the merge is not the new copy against the new tree')
+    st = states(state_checker(ctx, 'ama', root))
+    check(st['demo'].state == 'local-only' and work_entries(eng, root) == [], 'the row after the merge is not local-only: %r' % (st,))
+    rc, out, err = ctx.run('--snapshot', 'demo', '--target', root, env=env)
+    check(rc == 0 and file_bytes(eng, root + '/fleet/patches/demo.patch') == written,
+          '--snapshot after the apply does not write the same patch: %r %r' % (out, err))
+    # Upstream made the same edit: no patch is left.
+    root, repo, c1, c2 = merge_world(ctx, 'ami', LOCAL_LONG)
+    rc, out, err = apply_run(ctx, 'ami', root, apply_id(ctx, 'ami', root))
+    check(rc == 0 and err == '' and out.endswith('apply: every applied row is OK\n')
+          and file_bytes(eng, root + '/skills/demo/SKILL.md') == LOCAL_LONG
+          and os.listdir(eng.fs(root + '/fleet/patches')) == [],
+          'an edit upstream made identically does not end with the patch removed: exit %d, %r %r' % (rc, out[-300:], err))
+    st = states(state_checker(ctx, 'ami', root))
+    check(st['demo'].state == 'identical', 'the row after the same edit on both sides is not identical: %r' % (st,))
+    # The patch file cannot be written: the copy and the lock line stay, the item fails.
+    root, repo, c1, c2 = merge_world(ctx, 'amw', APART)
+    live, lock = root + '/skills/demo/SKILL.md', root + '/fleet/lock.tsv'
+    real = eng.write_fleet_bytes
+
+    def failing(path, data):
+        if path.endswith('.patch'):
+            raise OSError(28, 'No space left on device')
+        real(path, data)
+
+    eng.write_fleet_bytes = failing
+    try:
+        rc, out, err = apply_run(ctx, 'amw', root, apply_id(ctx, 'amw', root))
+    finally:
+        eng.write_fleet_bytes = real
+    check(rc == 1 and out.startswith('target: %s (folder)\napply: 0 applied, 1 failed\n' % root)
+          and err == '  demo: could not write the patch file - No space left on device; the copy and the lock line are written: ' \
+                     'run --snapshot demo\n',
+          'a patch file that cannot be written: exit %d, stdout %r, stderr %r' % (rc, out[:300], err))
+    check(file_bytes(eng, live) == MERGED_APART and eng.read_lock(lock)['demo'].commit == c2
+          and file_bytes(eng, root + '/fleet/patches/demo.patch') == old_patch and work_entries(eng, root) == [],
+          'a failed patch write moved the copy or the lock line back, or removed the old patch')
+    st = states(state_checker(ctx, 'amw', root))
+    check(st['demo'].state == 'patch-stale' and eng.BUCKETS[st['demo'].state] == 'REVIEW',
+          'the row of a patch that was not written is not patch-stale: %r' % (st,))
+    rc, out, err = ctx.run('--snapshot', 'demo', '--target', root, env={'SKILLS_RESYNC_CACHE': ctx.path('amw/cache')})
+    st = states(state_checker(ctx, 'amw', root))
+    check(rc == 0 and file_bytes(eng, root + '/fleet/patches/demo.patch') == written and st['demo'].state == 'local-only',
+          '--snapshot does not repair the row of a patch that was not written: %r %r' % (out, err))
+
+
+def t_apply_no_patch(ctx):
+    # §9 with --no-patch: the row is updated as upstream holds it, without its edit; the patch
+    # file is renamed .rejected, --check lists it, and the row reads identical. The next --no-patch
+    # apply of the row is refused while that file is there, and nothing changes. --snapshot of a
+    # new edit on the copy writes the patch and removes the .rejected file.
+    eng = ctx.eng
+    root, repo, c1, c2 = merge_world(ctx, 'npx', SAME_LINE)
+    env = {'SKILLS_RESYNC_CACHE': ctx.path('npx/cache')}
+    live, patches = root + '/skills/demo/SKILL.md', root + '/fleet/patches'
+    patch = file_bytes(eng, patches + '/demo.patch')
+    plan = plan_json(ctx, 'npx', root, '--no-patch', 'demo')
+    rc, out, err = apply_run(ctx, 'npx', root, plan['plan_id'], '--no-patch', 'demo')
+    check(rc == 0 and err == '' and out.startswith('target: %s (folder)\n  demo: update done\napply: 1 applied, 0 failed\n' % root)
+          and out.endswith('apply: every applied row is OK\n'),
+          '--apply --no-patch of a held row: exit %d, stdout %r, stderr %r' % (rc, out[:300], err))
+    check(file_bytes(eng, live) == SAME_LINE and file_bytes(eng, patches + '/demo.patch.rejected') == patch
+          and sorted(os.listdir(eng.fs(patches))) == ['demo.patch.rejected']
+          and 'orphaned patches: none\nrejected patches: demo\nregime: ' in out,
+          'the patch of a --no-patch item is not set aside as .rejected, or --check does not list it:\n%s' % (out,))
+    st = states(state_checker(ctx, 'npx', root))
+    check(st['demo'].state == 'identical', 'the row after --no-patch is not identical: %r' % (st,))
+    # A file named exactly .patch.rejected is no patch of a row: it is not listed with an empty name.
+    put(eng, patches + '/.patch.rejected', b'patch\n')
+    rejected = state_checker(ctx, 'npx', root).rejected_patches()
+    check(rejected == ['demo'], 'a file named exactly .patch.rejected is listed as a rejected patch: %r' % (rejected,))
+    eng.rm_f(patches + '/.patch.rejected')
+    # A reworked patch on a new upstream: the apply is refused while the .rejected file is there.
+    v3 = SAME_LINE.replace(b'\nr\n', b'\nR\n')
+    commit_files(ctx, 'npx/repo', {'skills/demo/SKILL.md': v3}, 'v3')
+    check(refresh_world(ctx, 'npx', root) == 0, 'the --refresh of npx after v3 failed')
+    reworked = SAME_LINE.replace(b'\nb\n', b'\nB\n')    # replays on v3 too
+    put(eng, live, reworked)
+    put(eng, patches + '/demo.patch', patch_of(ctx, 'npx', {'SKILL.md': SAME_LINE}, {'SKILL.md': reworked}))
+    lock = file_bytes(eng, root + '/fleet/lock.tsv')
+    plan = plan_json(ctx, 'npx', root, '--no-patch', 'demo')
+    rc, out, err = apply_run(ctx, 'npx', root, plan['plan_id'], '--no-patch', 'demo')
+    check(rc == 1 and out.startswith('target: %s (folder)\napply: 0 applied, 1 failed\n' % root)
+          and err == '  demo: demo.patch.rejected exists - remove or rename it first, nothing changed\n',
+          'a --no-patch apply is not refused while the .rejected file is there: exit %d, %r %r' % (rc, out[:300], err))
+    check(file_bytes(eng, live) == reworked and file_bytes(eng, root + '/fleet/lock.tsv') == lock
+          and sorted(os.listdir(eng.fs(patches))) == ['demo.patch', 'demo.patch.rejected'] and work_entries(eng, root) == [],
+          'a refused --no-patch apply wrote something')
+    rc, out, err = ctx.run('--snapshot', 'demo', '--target', root, env=env)
+    st = states(state_checker(ctx, 'npx', root))
+    check(rc == 0 and st['demo'].state == 'update-available' and sorted(os.listdir(eng.fs(patches))) == ['demo.patch'],
+          '--snapshot after --no-patch does not write the patch and remove the .rejected file: %r %r %r'
+          % (out, err, sorted(os.listdir(eng.fs(patches)))))
+    # A .rejected file that cannot be removed fails --snapshot: the patch is written, the file is
+    # left for a hand.
+    put(eng, patches + '/demo.patch.rejected', b'patch\n')
+
+    def refused_rm(real):
+        def remove(path):
+            if path.endswith('.rejected'):
+                raise OSError(13, 'Permission denied')
+            real(path)
+        return remove
+
+    with patched(eng, 'rm_f', refused_rm):
+        rc, out, err = ctx.run('--snapshot', 'demo', '--target', root, env=env)
+    check(rc == 1 and out == 'target: %s (folder)\n' % root
+          and err == 'snapshot: could not remove %s/demo.patch.rejected: Permission denied; the patch is written - '
+                     'remove the file by hand\n' % patches
+          and file_bytes(eng, patches + '/demo.patch') is not None
+          and os.path.lexists(eng.fs(patches + '/demo.patch.rejected')),
+          'a .rejected file that cannot be removed: exit %d, stdout %r, stderr %r' % (rc, out, err))
+    # A row whose patch replays.
+    root, repo, c1, c2, remote = held_world(ctx, 'npr')
+    plan = plan_json(ctx, 'npr', root, '--no-patch', 'up')
+    rc, out, err = apply_run(ctx, 'npr', root, plan['plan_id'], '--no-patch', 'up', 'up')
+    check(rc == 0 and err == '' and out.startswith('target: %s (folder)\n  up: update done\napply: 1 applied, 0 failed\n' % root)
+          and file_bytes(eng, root + '/skills/up/SKILL.md') == V2_LONG
+          and file_bytes(eng, root + '/fleet/patches/up.patch.rejected') is not None
+          and not os.path.lexists(eng.fs(root + '/fleet/patches/up.patch'))
+          and states(state_checker(ctx, 'npr', root))['up'].state == 'identical',
+          '--apply --no-patch on a row whose patch replays: exit %d, %r %r' % (rc, out[:300], err))
 
 
 def t_apply_refusals(ctx):
@@ -5259,6 +5688,65 @@ def t_self_update_last_and_skipped(ctx):
           'the engine is not at v2 with the renamed patch, or a scratch copy stayed')
 
 
+def t_self_update_no_patch(ctx):
+    # §9 step 4 with --no-patch: the temporary copy of the engine gets the names, so it computes
+    # the plan id that was shown, and a plan that holds the engine's own row goes through. The
+    # option repeats, one name each.
+    eng = ctx.eng
+    root, repo, c1, v2 = engine_world(ctx, 'snx', git_row(ctx, 'snx', 'demo'), {'skills/demo/SKILL.md': DEMO})
+    commit_files(ctx, 'snx/repo', {'skills/demo/SKILL.md': DEMO.replace(b'\ng\n', b'\nG\n')}, 'v3')
+    env, cwd = {'SKILLS_RESYNC_CACHE': ctx.path('snx/cache')}, ctx.path('tmp')
+    rc, out, err = ctx.run('--refresh', '--target', root, env=env)
+    check(rc == 0 and out.startswith('target: %s (folder)' % root), 'the --refresh of sn after v3 failed: %r %r' % (out, err))
+    c3 = head(ctx, repo, 'main')
+    put(eng, install(ctx, 'snx', root, 'skills/demo', commit=c1) + '/SKILL.md', LOCAL)
+    put(eng, root + '/fleet/patches/demo.patch', patch_of(ctx, 'snx', {'SKILL.md': DEMO}, {'SKILL.md': LOCAL}))
+    own = file_bytes(eng, root + '/skills/skills-resync/SKILL.md')
+    put(eng, root + '/skills/skills-resync/SKILL.md', own + b'A local note.\n')
+    put(eng, root + '/fleet/patches/skills-resync.patch',
+        patch_of(ctx, 'snx', {'SKILL.md': own}, {'SKILL.md': own + b'A local note.\n'}))
+    put(eng, root + '/fleet/lock.tsv',
+        file_bytes(eng, root + '/fleet/lock.tsv') + lock_text(ctx, 'snx', [('demo', 'skills/demo', 'skills/demo', c1)]).encode('utf-8'))
+    st = states(state_checker(ctx, 'snx', root))
+    check(sorted(n for n, s in st.items() if s.state == 'update-available') == ['demo', 'skills-resync']
+          and [st[n].detail[-12:] for n in ('demo', 'skills-resync')] == [c3[:12], c3[:12]],
+          'the world does not hold two patched rows to update: %r' % ([st[n] for n in ('demo', 'skills-resync')],))
+    script = root + '/skills/skills-resync/scripts/resync.py'
+    p = ctx.child('--plan', '--format', 'json', '--no-patch', 'skills-resync', '--no-patch', 'demo',
+                  script=script, cwd=cwd, env=env)
+    plan = json.loads(p.stdout.decode('utf-8'))
+    check(p.returncode == 0 and [i['name'] for i in plan['items']] == ['demo', 'skills-resync']
+          and [i['patch']['state'] for i in plan['items']] == ['dropped', 'dropped'],
+          'the installed engine does not plan both rows without their patches: %r' % (plan['items'],))
+    p = ctx.child('--apply', '--plan-id', plan['plan_id'], '--no-patch', 'skills-resync', '--no-patch', 'demo',
+                  script=script, cwd=cwd, env=env)
+    out, err = p.stdout.decode('utf-8', 'surrogateescape'), p.stderr.decode('utf-8', 'surrogateescape')
+    check(p.returncode == 0 and err == '' and out.startswith(
+        'target: %s (folder)\n  demo: update done\n  skills-resync: update done\napply: 2 applied, 0 failed\n' % root)
+        and out.count('target:') == 1 and out.endswith('apply: every applied row is OK\n'),
+        'the self-update does not get --no-patch, so the copy plans another id: exit %d, stdout %r, stderr %r'
+        % (p.returncode, out[:400], err))
+    v1 = file_bytes(eng, ctx.script_dir + '/resync.py')
+    check(file_bytes(eng, script) == v1 + ENGINE_V2, 'the engine is not at v2: %r'
+          % ([file_bytes(eng, script)[len(v1):][:40]],))
+    # The row is slash: the new copy carries the regime line where the engine writes it (§3.7).
+    check(file_bytes(eng, root + '/skills/skills-resync/SKILL.md') == eng.set_flag(own, True),
+          'the SKILL.md of the engine row keeps its edit or is not at v3: %r'
+          % (file_bytes(eng, root + '/skills/skills-resync/SKILL.md')[-60:],))
+    check(file_bytes(eng, root + '/skills/demo/SKILL.md') == DEMO.replace(b'\ng\n', b'\nG\n'),
+          'demo is not at v3 without its edit: %r' % (file_bytes(eng, root + '/skills/demo/SKILL.md'),))
+    cache, url = state_cache(ctx, 'snx'), eng.canonical_url(repo)
+    lines = eng.read_lock(root + '/fleet/lock.tsv')
+    check(lines['skills-resync'].commit == c3 and lines['demo'].commit == c3
+          and lines['skills-resync'].tree == cache.read_tree(url, c3, 'skills/skills-resync').hash()
+          and sorted(os.listdir(eng.fs(root + '/fleet/patches'))) == ['demo.patch.rejected', 'skills-resync.patch.rejected'],
+          'the lock lines or the set-aside patches are wrong after the self-update')
+    st = states(state_checker(ctx, 'snx', root))
+    check(all(st[n].state == 'identical' for n in ('demo', 'skills-resync'))
+          and self_scratch(ctx) == [] and work_entries(eng, root) == [] and not os.path.lexists(eng.fs(root + '/.fleet-lock')),
+          'a row is not identical after the self-update, or a scratch copy stayed: %r' % ([st[n] for n in ('demo', 'skills-resync')],))
+
+
 def t_kill_tree_goes_on(ctx):
     # A kill that fails, or that has no answer in time, does not stop the kills after it: with 11 and
     # 12 to kill beside the child 10, each one is tried when the kills of 10 and 11 fail.
@@ -6326,8 +6814,10 @@ FIXTURES = [
     t_states_install,
     t_states_ok,
     t_states_update,
+    t_states_merge,
     t_state_crlf_live_copy,
     t_replay_inside_git_repo,
+    t_merge_three_way,
     t_states_adopt_move,
     t_states_trust,
     t_states_blocked,
@@ -6367,6 +6857,10 @@ FIXTURES = [
     t_diff_incoming,
     t_apply_install_from_nothing,
     t_apply_update_with_patch,
+    t_plan_merge,
+    t_diff_incoming_held,
+    t_apply_merge,
+    t_apply_no_patch,
     t_apply_refusals,
     t_apply_subset,
     t_apply_long_path,
@@ -6392,6 +6886,7 @@ FIXTURES = [
     t_apply_rollback_failed,
     t_self_update,
     t_self_update_last_and_skipped,
+    t_self_update_no_patch,
     t_kill_tree_goes_on,
     t_modules_hide_nothing,
     t_planted_bytecode_never_runs,

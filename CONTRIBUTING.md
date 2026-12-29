@@ -29,7 +29,7 @@ A new file in `agents/` or `rules/`, or a new directory in `skills/`, needs a ro
 
 - Write short sentences in plain English, and explain a term at its first use or link to the [glossary](docs/GLOSSARY.md).
 - Give each fact one home, and link to it from the other pages.
-- The [specification](docs/SPEC-fleet-targets.md) describes the engine as it is now: edit the sentence, and add no revision notes.
+- The [specification](docs/ENGINE.md#the-specification) describes the engine as it is now: edit the sentence, and add no revision notes.
 - A decision goes into a new record in [`docs/decisions/`](docs/decisions/). An accepted record is not rewritten: a later one supersedes it.
 - The files in `prompts/` are a historical record. Do not change them.
 
@@ -54,7 +54,70 @@ The self-test works in a scratch directory and never touches your real setup. On
 
 The zip holds `skills/skills-resync/` and `starters/`, and nothing else, because the engine installs the rest from git. `dist/` gets it twice, as `claude-harness-<version>.zip` and as `claude-harness.zip`, with the checksums of both in `SHA256SUMS`. After a change to `licenses.tsv`, `licenses/`, or the rows and patches of a starter, `python build_release.py --write-notices` writes the notices again.
 
-Two workflows run on GitHub. `validate` runs for every push and every pull request: the build, the tests and the self-test on Windows, Linux and macOS, and the self-test also on Python 3.8 and in a container. `release` runs on `v*` tags.
+Three workflows run on GitHub. `validate` runs for every push and every pull request: the build, the tests and the self-test on Windows, Linux and macOS, and the self-test also on Python 3.8 and in a container. `release` runs on `v*` tags.
+
+`fleet-drift` runs every Monday at 04:23 UTC, and by hand from its page on the Actions tab. It installs each starter into a scratch directory and checks the third-party rows of that starter against upstream: it fails when a row is behind upstream, or when the patch of the row rejects on the newest upstream. It needs the network, so it is its own workflow: the build and the tests that `validate` runs use none.
+
+## Refresh the starters before a release
+
+This part is for the maintainer. The starters pin the commit of every third-party row, and upstream moves on without them. Run `python build_release.py --check-starters` before you publish a release: it installs each starter into a scratch directory, needs the network, and names the rows that are behind upstream, or whose patch rejects on the newest upstream. It fails as well when it could not check a row. The `fleet-drift` workflow runs the same check every Monday. The rows of this repository do not count: before the release tag is on the remote they do not resolve, and the check leaves them out.
+
+When the check names a row, refresh that starter in a kit: a scratch target outside the repository, one that no session loads ([Kinds of target](docs/ENGINE.md#kinds-of-target)). Run every command from the root of this repository.
+
+1. Make the kit from the starter that the check named:
+
+   ```bash
+   engine=skills/skills-resync/scripts/resync.sh
+   sh "$engine" --init --target <kit> --from starters/author
+   ```
+
+2. Install the kit at the commits that the starter pins, then update it, so that every row is at the newest upstream commit:
+
+   ```bash
+   sh "$engine" --refresh --target <kit>                         # fetches every source, resolves every row
+   sh "$engine" --plan --install --target <kit>                  # prints "plan id: <id>"
+   sh "$engine" --apply --install --plan-id <id> --target <kit>
+   sh "$engine" --plan --target <kit>                            # prints another "plan id: <id>"
+   sh "$engine" --apply --plan-id <id> --target <kit>            # the id the last plan printed
+   ```
+
+   An update plan holds every row that has no copy yet, because install mode creates those rows. When the release tag of this repository is not on the remote yet, its rows do not resolve: `--refresh` names them and exits with 1, the plan holds them, and the other rows go on.
+
+3. The update plan holds as `patch-rejects` each row whose patch neither replays onto the newest tree nor merges with it. Repair each one, so that its edit is not lost. `--diff <name> --incoming` shows what the newest upstream would give for the row, conflict markers included:
+
+   ```bash
+   sh "$engine" --diff <name> --incoming --target <kit>
+   ```
+
+   `--plan --no-patch <name>` computes a plan that moves the row without its edit, and `--apply` takes the same plan id and the same names. The option repeats, one name each:
+
+   ```bash
+   sh "$engine" --plan --no-patch <name> --target <kit>          # prints "plan id: <id>"
+   sh "$engine" --apply --plan-id <id> --no-patch <name> --target <kit>
+   ```
+
+   The apply puts the patch of the row aside as `fleet/patches/<name>.patch.rejected`. Edit the installed copy of the row in the kit by hand, following [starters/author/RULINGS.md](starters/author/RULINGS.md), and write the patch again:
+
+   ```bash
+   sh "$engine" --snapshot <name> --target <kit>                 # writes the patch of the edit, removes the .rejected file
+   sh "$engine" --lint --target <kit>                            # reports paths that do not resolve and dispatches that cannot run
+   ```
+
+   A row whose patch merges needs nothing by hand: the apply writes the patch of the new copy itself.
+
+4. Copy into the starter: the third-party lines of the kit's `fleet/lock.tsv`, the kit's `fleet/patches/` folder, and the parts of the kit's `fleet/RULINGS.md` that changed. Every row that the kit installs has a lock line, at the commit it was installed at; a harness row has no lock line in a starter, so copy the third-party lines only.
+
+5. When the refresh added or removed a row or a patch, correct the counts in the table *Choose a starter* of [README.md](README.md).
+
+6. Make the engine forget the kit, write the notices again, and run the check again, which must name no row:
+
+   ```bash
+   sh "$engine" --forget <kit>
+   python build_release.py --write-notices
+   python build_release.py --check-starters
+   ```
+
+`--forget` removes the kit from the list of known targets; delete the folder of the kit when you are done.
 
 ## Publish a release
 

@@ -37,13 +37,15 @@ The documents of this repository use these words with a specific meaning.
 | **source** | The git repository that a row comes from, and the branch, tag or commit in it. |
 | **manifest** | `fleet/manifest.tsv`: the rows you want. You write it. |
 | **lock** | `fleet/lock.tsv`: the installed commit of each row. Only the engine writes it. |
-| **patch** | `fleet/patches/<name>.patch`: your saved edits to a row. The engine replays them onto each new copy. |
+| **patch** | `fleet/patches/<name>.patch`: your saved edits to a row. The engine replays them onto each new copy, as a three-way merge when the new copy has changed. |
+| **three-way merge** | The replay of a patch onto a copy that has changed. Three versions of each file meet: the locked tree, that tree plus the patch, and the new tree. Changes in different parts of the file merge into one. |
+| **conflict** | A change that a three-way merge cannot settle: the same or adjacent lines changed on both sides, a file that one side changed and the other deleted, a file both sides add with another content, or a binary file changed on both sides. The row is then `patch-rejects`, and the plan holds it. |
 | **rulings** | `fleet/RULINGS.md`: the reasons for your edits and your regimes. You write it. |
 | **regime** | Whether the model may start a skill by itself (`auto`), only you may start it (`slash`), or the choice of the source stays (`upstream`). |
-| **starter** | A ready set of `fleet/` files. `--init` copies it into a new target. |
+| **starter** | A ready set of `fleet/` files. `--init` copies it into a new target. The repository ships two: `starters/harness` and `starters/author`. |
 | **plan** | The exact list of the writes that `--apply` makes. |
 | **plan id** | A short hash of the plan. `--apply` writes only when the id is the one that you give. |
 | **cache** | The engine's own copies of the source repositories, outside every target. You can delete it at any time. |
 | **kept copy** | A previous copy that the engine could not put back. The engine never deletes it, and blocks every plan of the target until you resolve it. |
 
-[The specification](SPEC-fleet-targets.md#1-terms) has the exact definitions.
+[The specification](ENGINE.md#1-terms) has the exact definitions.

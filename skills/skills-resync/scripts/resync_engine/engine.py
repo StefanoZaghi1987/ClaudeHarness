@@ -3,6 +3,7 @@ import contextlib
 import copy
 import json
 import os
+import shutil
 import sys
 from dataclasses import dataclass, field
 from typing import ContextManager, Dict, List, Mapping, Optional, Set, Tuple
@@ -20,7 +21,7 @@ from .sources import (
     CATALOG_PATH, Cache, Resolution, Resolved, UnsafeTree, _Catalog, _KEY_RE, _row_source, _write_targets,
     cache_root, content_hash, known_targets, read_locked_tree, read_resolution, remember_target, targets_path,
     used_repositories, write_resolution)
-from .state import BUCKETS, BUCKET_ORDER, Checker, RowState, SCRATCH_RE, _flag_at, make_patch, replay
+from .state import BUCKETS, BUCKET_ORDER, Checker, RowState, REJECTED, SCRATCH_RE, _flag_at, make_patch, replay
 from .plan import Planner
 from .apply import Applier, PLAN_CHANGED, apply_items
 from .lint import Linter, shadow_report
@@ -33,9 +34,11 @@ Usage: resync --hash <path>                   print the tree hash of a directory
        resync --status                        print each row's source, locked commit and state
        resync --check                         give each row its state, the blockers and the buckets
        resync --lint                          report paths that do not resolve and dispatches that cannot run
-       resync --plan [--install] [--format text|json]  compute the plan, its table and its id
-       resync --apply --plan-id <id> [--install] [<name>…]  compute the plan again and apply it, or only the named items
-       resync --diff <name> [--incoming]      show the live copy of a row against its locked tree, or with --incoming what the plan item would write
+       resync --plan [--install] [--no-patch <name>…] [--format text|json]  compute the plan, its table and its id
+       resync --apply --plan-id <id> [--install] [--no-patch <name>…] [<name>…]
+                                              compute the plan again and apply it, or only the named items
+       resync --diff <name> [--incoming]      show the live copy of a row against its locked tree, or with --incoming what the plan
+                                              would write for the row, a held patch-rejects row included
        resync --snapshot <name>…              write the patch of each named row
        resync --adopt <name> --at <commit>    write the lock line of a row at an on-ref commit
        resync --drop-commit <name>…           set the locked commit of each named row to -
@@ -71,6 +74,7 @@ class Args:
     at: str = ''
     from_: str = ''
     marketplace: List[str] = field(default_factory=list)
+    no_patch: List[str] = field(default_factory=list)
     inventory: str = ''
     patches: str = ''
     dry_run: bool = False
@@ -80,7 +84,9 @@ class Args:
 FLAG_OPTIONS = {'--all': 'all', '--install': 'install', '--incoming': 'incoming', '--dry-run': 'dry_run'}
 VALUE_OPTIONS = {'--target': 'target', '--plan-id': 'plan_id', '--format': 'format', '--at': 'at',
                  '--from': 'from_', '--self-copy-of': 'self_copy_of', '--marketplace': 'marketplace',
-                 '--inventory': 'inventory', '--patches': 'patches'}
+                 '--no-patch': 'no_patch', '--inventory': 'inventory', '--patches': 'patches'}
+# The options that repeat, one value each.
+REPEAT_OPTIONS = frozenset(('--marketplace', '--no-patch'))
 # §7: --all runs --refresh, --check, --status and --plan once for each known target.
 ALL_COMMANDS = frozenset(('--refresh', '--check', '--status', '--plan'))
 
@@ -91,8 +97,8 @@ COMMANDS = {
     '--status': (0, 0, (), ()),
     '--refresh': (0, 0, (), ()),
     '--check': (0, 0, (), ()),
-    '--plan': (0, 0, ('--install',), ('--format',)),
-    '--apply': (0, None, ('--install',), ('--plan-id', '--self-copy-of')),
+    '--plan': (0, 0, ('--install',), ('--format', '--no-patch')),
+    '--apply': (0, None, ('--install',), ('--plan-id', '--self-copy-of', '--no-patch')),
     '--diff': (1, 1, ('--incoming',), ()),
     '--snapshot': (1, None, (), ()),
     '--adopt': (1, 1, (), ('--at',)),
@@ -136,8 +142,8 @@ def parse_args(argv: List[str]) -> Optional[Args]:
         elif a in allowed_values:
             if i + 1 == len(argv):
                 return None
-            if a == '--marketplace':    # the one option that repeats
-                args.marketplace.append(argv[i + 1])
+            if a in REPEAT_OPTIONS:
+                getattr(args, VALUE_OPTIONS[a]).append(argv[i + 1])
             else:
                 setattr(args, VALUE_OPTIONS[a], argv[i + 1])
             i += 1
@@ -388,8 +394,12 @@ class Engine:
             try:
                 os.makedirs(fs(new))
                 for name in STARTER_ENTRIES:
-                    if os.path.lexists(fs(starter + '/' + name)):
-                        copytree(starter + '/' + name, new + '/' + name)
+                    src = starter + '/' + name
+                    if os.path.lexists(fs(src)):
+                        # A patch a --no-patch apply set aside in the kit the starter came from
+                        # stays there: a target made from it opens without one.
+                        copytree(src, new + '/' + name,
+                                 ignore=shutil.ignore_patterns('*' + REJECTED) if name == 'patches' else None)
                 write_fleet_git_files(new)
                 load_fleet(t, new)
             except FleetError:
@@ -580,6 +590,9 @@ class Engine:
             print('%s: %s' % (bucket, ' '.join(s.name for s in states if BUCKETS[s.state] == bucket) or 'none'))
         print('UNMAPPED: %s' % (' '.join(checker.unmapped()) or 'none'))
         print('orphaned patches: %s' % (' '.join(checker.orphaned_patches()) or 'none'))
+        rejected = checker.rejected_patches()
+        if rejected:
+            print('rejected patches: %s' % ' '.join(rejected))
         declared = [sum(1 for r in checker.fleet.rows if r.regime == k) for k in ('slash', 'auto', 'upstream')]
         drift = sum(1 for s in states if s.state == 'regime-drift')
         print('regime: %d slash, %d auto, %d upstream declared; %d regime-drift' % tuple(declared + [drift]))
@@ -628,12 +641,12 @@ class Engine:
             print('\t'.join((s.name, source, commit, s.state)))
         return 0
 
-    def cmd_plan(self, t: Target, install: bool, fmt: str) -> int:
+    def cmd_plan(self, t: Target, install: bool, fmt: str, no_patch: Optional[List[str]] = None) -> int:
         # §7 and §8: the plan is computed and nothing is written. JSON is the whole of stdout
         # (P16: the target line went to stderr). Text prints the table, the blockers, the
         # untouched summary and the id; an empty plan prints nothing to do. The exit is 0
         # whatever the plan holds: --apply is the command that refuses.
-        plan = Planner(self, t, load_fleet(t), 'install' if install else 'update').plan()
+        plan = Planner(self, t, load_fleet(t), 'install' if install else 'update', no_patch).plan()
         if fmt == 'json':
             print(json.dumps(plan, ensure_ascii=False, indent=2, sort_keys=True))
             return 0
@@ -682,24 +695,37 @@ class Engine:
         return 0
 
     def _diff_incoming(self, t: Target, name: str) -> int:
-        # §7 --incoming: what the plan item would write, against what is there now (an install
-        # against an empty tree), the raw diff bytes on stdout. The plan is install mode's, whose
-        # items hold every item of update mode, so an INSTALL row diffs here too. An item that
-        # writes no copy is named on stderr.
+        # §7 --incoming: what the plan would write for a row, against what is there now (an
+        # install against an empty tree), the raw diff bytes on stdout. The plan is install mode's,
+        # whose items hold every item of update mode, so an INSTALL row diffs here too. An item
+        # that writes no copy is named on stderr. A row held as patch-rejects has no item: the best
+        # effort of its merge (§3.6) shows, the conflict markers of git included.
         fleet = load_fleet(t)
         if manifest_row(fleet, name) is None and not any(n.lower() == name.lower() for n in fleet.lock):
             print('diff: %s: no row with this name in the manifest' % name, file=sys.stderr)
             return 1
         planner = Planner(self, t, fleet, 'install')
-        item = next((i for i in planner.plan()['items'] if i['name'].lower() == name.lower()), None)
-        if item is None:
-            print('diff: %s is not an item of the plan' % name, file=sys.stderr)
+        plan = planner.plan()
+        item = next((i for i in plan['items'] if i['name'].lower() == name.lower()), None)
+        s = next((s for s in planner.checker.states() if s.name.lower() == name.lower()), None)
+        if s is None:
+            # A name the lock holds and a renamed row claims: no row and no state carries it.
+            print('diff: %s: no row with this name in the manifest' % name, file=sys.stderr)
             return 1
-        s = next(s for s in planner.checker.states() if s.name == item['name'])
-        copy = planner.new_copy(s)
-        if copy is None:
-            print('diff: %s: %s writes no copy' % (s.name, item['action']), file=sys.stderr)
-            return 0
+        if item is not None:
+            copy = planner.new_copy(s)
+            if copy is None:
+                print('diff: %s: %s writes no copy' % (s.name, item['action']), file=sys.stderr)
+                return 0
+        else:
+            copy = planner.merged_copy(s) if s.state == 'patch-rejects' else None
+            if copy is None:
+                if s.state == 'patch-rejects':
+                    print('diff: %s: %s' % (s.name, next(
+                        (h['reason'] for h in plan['held'] if h['name'] == s.name), '')), file=sys.stderr)
+                else:
+                    print('diff: %s is not an item of the plan' % name, file=sys.stderr)
+                return 1
         sys.stdout.buffer.write(make_patch(planner.live_entries(s), copy.entries, self.tmp_root))
         return 0
 
@@ -762,6 +788,14 @@ class Engine:
                 except OSError as e:
                     failed += 1
                     print('snapshot: could not write %s: %s' % (patch_path, e.strerror), file=sys.stderr)
+                    continue
+                # The patch a --no-patch apply set aside: this one replaces it.
+                try:
+                    rm_f(patch_path + REJECTED)
+                except OSError as e:
+                    failed += 1
+                    print('snapshot: could not remove %s%s: %s; the patch is written - remove the '
+                          'file by hand' % (patch_path, REJECTED, e.strerror), file=sys.stderr)
                     continue
                 print('  %s: patch written (%d lines), replay verified' % (row.name, len(patch.splitlines())))
         return 1 if failed else 0
@@ -891,12 +925,14 @@ class Engine:
         locked = checker.cache.read_tree(s.res.url, s.lock.commit, s.lock.path)
         return s.flag_live in (s.flag_want, _flag_at(locked))
 
-    def self_update(self, t: Target, plan_id: str, install: bool, names: List[str]) -> int:
+    def self_update(self, t: Target, plan_id: str, install: bool, names: List[str],
+                    no_patch: List[str]) -> int:
         """§9 step 4 and ADR-013: the engine's own row is applied by a copy of the engine, made in
         a scratch directory outside every target (P9). The copy gets absolute arguments and the
         marker --self-copy-of, runs with its working directory in fleet/ (§13 rule 10) and takes
         the lock itself; this run waits without the lock, also after a signal, removes the copy, and
-        returns the exit code of the copy."""
+        returns the exit code of the copy.
+        The names of --no-patch go to the copy, which then computes the plan that was shown."""
         self_dir = make_scratch(self.tmp_root, 'self-')
         try:
             try:
@@ -908,6 +944,7 @@ class Engine:
                 return 1
             cmd = [sys.executable, '-I', '-B', '-X', 'utf8', self_dir + '/scripts/resync.py',
                    '--apply', '--target', t.root, '--plan-id', plan_id] + (['--install'] if install else []) \
+                + [bit for given in no_patch for bit in ('--no-patch', given)] \
                 + list(names) + ['--self-copy-of', self.engine_dir]
             # The copy writes to the same streams: ours go out first, in order.
             sys.stdout.flush()
@@ -927,7 +964,8 @@ class Engine:
             except OSError:
                 print('apply: could not remove %s - a later --clean removes it' % self_dir, file=sys.stderr)
 
-    def cmd_apply(self, t: Target, plan_id: str, install: bool, names: List[str]) -> int:
+    def cmd_apply(self, t: Target, plan_id: str, install: bool, names: List[str],
+                  no_patch: Optional[List[str]] = None) -> int:
         # §9 steps 1 to 8. The plan is computed and its id compared before the lock; a name that
         # is not an item and a kept copy refuse. An item that is the engine's own row hands the
         # run to a temporary copy before the lock (step 4, self_update), unless this run is that
@@ -935,7 +973,7 @@ class Engine:
         # items in a work directory. Then --check and --lint run on the target, and the exit is 0
         # only when no item failed and every applied row is in the OK bucket.
         mode = 'install' if install else 'update'
-        plan = Planner(self, t, load_fleet(t), mode).plan()
+        plan = Planner(self, t, load_fleet(t), mode, no_patch).plan()
         if plan['plan_id'] != plan_id:
             raise FleetError(PLAN_CHANGED)
         items = apply_items(plan, names)
@@ -947,9 +985,9 @@ class Engine:
                 print('  %s' % path, file=sys.stderr)
             return 1
         if not self.self_copy_of and any(i['self'] for i in items):
-            return self.self_update(t, plan_id, install, names)
+            return self.self_update(t, plan_id, install, names, no_patch or [])
         with self.hold_lock(t):
-            planner = Planner(self, t, load_fleet(t), mode)
+            planner = Planner(self, t, load_fleet(t), mode, no_patch)
             plan = planner.plan()
             if plan['plan_id'] != plan_id:
                 raise FleetError(PLAN_CHANGED)

@@ -18,8 +18,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import build_release
 
 ROOT = Path(__file__).resolve().parents[1]
-# What cmd.exe and the Python launchers need to start; nothing else of the session is kept.
-SYSTEM_VARIABLES = ("PATH", "SystemRoot", "WINDIR", "COMSPEC", "PATHEXT")
+# What cmd.exe and the Python launchers need to start, and what Windows needs to place its caches;
+# nothing else of the session is kept. Without SystemDrive and ProgramData, the unit tests leave a
+# cache under %SystemDrive%/ in the root of the repository.
+SYSTEM_VARIABLES = ("PATH", "SystemRoot", "WINDIR", "COMSPEC", "PATHEXT", "SystemDrive",
+                    "ProgramData")
 # The identity and the settings a commit in a scratch repository needs, on the command line as in
 # commit_files of resync_selftest.py: the global configuration of who runs the tests never applies.
 GIT_OPTIONS = ("-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false",

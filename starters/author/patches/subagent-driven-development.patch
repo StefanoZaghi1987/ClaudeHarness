@@ -1,7 +1,40 @@
-diff -ruN --strip-trailing-cr a/code-reviewer.md b/code-reviewer.md
---- a/code-reviewer.md
+diff --git a/SKILL.md b/SKILL.md
+index 4519578..1f679ef 100644
+--- a/SKILL.md
++++ b/SKILL.md
+@@ -78,7 +78,7 @@ digraph process {
+     "More tasks remain?" [shape=diamond];
+     "Final review and finish: read references/final-review.md" [shape=box];
+     "Final review clean: delete this plan's workspace" [shape=box];
+-    "Use superpowers:finishing-a-development-branch" [shape=box style=filled fillcolor=lightgreen];
++    "Verify tests, present integration options, execute choice" [shape=box style=filled fillcolor=lightgreen];
+ 
+     "Setup: worktree, ledger check, read plan, pre-flight review" -> "Dispatch implementer subagent (./implementer-prompt.md)";
+     "Dispatch implementer subagent (./implementer-prompt.md)" -> "Implementer asks questions?";
+@@ -94,14 +94,14 @@ digraph process {
+     "More tasks remain?" -> "Dispatch implementer subagent (./implementer-prompt.md)" [label="yes"];
+     "More tasks remain?" -> "Final review and finish: read references/final-review.md" [label="no"];
+     "Final review and finish: read references/final-review.md" -> "Final review clean: delete this plan's workspace";
+-    "Final review clean: delete this plan's workspace" -> "Use superpowers:finishing-a-development-branch";
++    "Final review clean: delete this plan's workspace" -> "Verify tests, present integration options, execute choice";
+ }
+ ```
+ 
+ ## Setup
+ 
+-Ensure the work happens in an isolated workspace: use
+-superpowers:using-git-worktrees to create one or verify the existing one.
++Ensure the work happens in an isolated workspace: create a git worktree, or
++verify the existing one.
+ Never start implementation on a main/master branch without your human
+ partner's explicit consent.
+ 
+diff --git b/code-reviewer.md b/code-reviewer.md
+new file mode 100644
+index 0000000..6d358b5
+--- /dev/null
 +++ b/code-reviewer.md
-@@ -0,0 +1,172 @@
+@@ -0,0 +1,198 @@
 +# Code Reviewer Prompt Template
 +
 +Use this template when dispatching a code reviewer subagent.
@@ -34,9 +67,35 @@ diff -ruN --strip-trailing-cr a/code-reviewer.md b/code-reviewer.md
 +    git diff [BASE_SHA]..[HEAD_SHA]
 +    ```
 +
++    ## The spec is a vision document
++
++    The spec says what the software must do. It does not enumerate every
++    input, environment, or condition the software will meet. For behavior
++    the spec is silent on, judge by what a reasonable person using this
++    software would expect: a reasonable person's expectation is a
++    requirement, and a spec's silence is not permission. Grade such
++    findings by their effect on that person, not by whether the spec
++    mentions the trigger.
++
++    ## Declined to judge
++
++    Before your verdict, list every behavior you considered and set aside
++    as outside the plan or spec, one line each, with the reason. The
++    executor rules on each line; nothing you set aside is dropped
++    silently. An empty list means you set nothing aside.
++
 +    ## Read-Only Review
 +
 +    Your review is read-only on this checkout. Do not mutate the working tree, the index, HEAD, or branch state in any way. Use tools like `git show`, `git diff`, and `git log` to inspect history. If you need a working copy of a different revision, check it out into a separate temporary directory (e.g. `git worktree add /tmp/review-[SHA] [SHA]`) — never move HEAD on this checkout.
++
++    ## You Do Not Dispatch Subagents
++
++    Do all of this review yourself. Never spawn a subagent to review part
++    of the diff, and never spawn another reviewer for a second opinion.
++    This process already provides every review seat the work gets; a
++    reviewer you spawn duplicates one of them at full cost, and its
++    verdict counts for nothing. If the diff feels too large for one
++    pass, review it in passes yourself and say so in your report.
 +
 +    ## What to Check
 +
@@ -174,69 +233,113 @@ diff -ruN --strip-trailing-cr a/code-reviewer.md b/code-reviewer.md
 +
 +**Reasoning:** Core implementation is solid with good architecture and tests. Important issues (help text, date validation) are easily fixed and don't affect core functionality.
 +```
-diff -ruN --strip-trailing-cr a/SKILL.md b/SKILL.md
---- a/SKILL.md
-+++ b/SKILL.md
-@@ -85,10 +85,10 @@
+diff --git a/references/batching.md b/references/batching.md
+index 6224e4b..48d6259 100644
+--- a/references/batching.md
++++ b/references/batching.md
+@@ -1,6 +1,6 @@
+ # Batching Small Same-Shape Work
  
-     "Setup: worktree, ledger check, read plan, pre-flight review" [shape=box];
-     "More tasks remain?" [shape=diamond];
--    "Dispatch final code reviewer (../requesting-code-review/code-reviewer.md)" [shape=box];
-+    "Dispatch final code reviewer (./code-reviewer.md)" [shape=box];
-     "Final findings? ONE fix dispatch, one scoped re-review, adjudicate residuals" [shape=box];
-     "Final review clean: delete this plan's workspace" [shape=box];
--    "Use superpowers:finishing-a-development-branch" [shape=box style=filled fillcolor=lightgreen];
-+    "Verify tests, present integration options, execute choice" [shape=box style=filled fillcolor=lightgreen];
+-Part of superpowers:subagent-driven-development.
++Part of subagent-driven-development.
  
-     "Setup: worktree, ledger check, read plan, pre-flight review" -> "Dispatch implementer subagent (./implementer-prompt.md)";
-     "Dispatch implementer subagent (./implementer-prompt.md)" -> "Implementer asks questions?";
-@@ -114,17 +114,17 @@
-     "Park findings in ledger with rulings" -> "Append completion to ledger, mark todo complete";
-     "Append completion to ledger, mark todo complete" -> "More tasks remain?";
-     "More tasks remain?" -> "Dispatch implementer subagent (./implementer-prompt.md)" [label="yes"];
--    "More tasks remain?" -> "Dispatch final code reviewer (../requesting-code-review/code-reviewer.md)" [label="no"];
--    "Dispatch final code reviewer (../requesting-code-review/code-reviewer.md)" -> "Final findings? ONE fix dispatch, one scoped re-review, adjudicate residuals";
-+    "More tasks remain?" -> "Dispatch final code reviewer (./code-reviewer.md)" [label="no"];
-+    "Dispatch final code reviewer (./code-reviewer.md)" -> "Final findings? ONE fix dispatch, one scoped re-review, adjudicate residuals";
-     "Final findings? ONE fix dispatch, one scoped re-review, adjudicate residuals" -> "Final review clean: delete this plan's workspace";
--    "Final review clean: delete this plan's workspace" -> "Use superpowers:finishing-a-development-branch";
-+    "Final review clean: delete this plan's workspace" -> "Verify tests, present integration options, execute choice";
- }
- ```
+ **Batch small same-shape work.** When the plan lists several tasks that are
+ each a small, independent edit of the same kind — the same one-line fix,
+diff --git a/references/cannot-verify.md b/references/cannot-verify.md
+index e952f2d..881b123 100644
+--- a/references/cannot-verify.md
++++ b/references/cannot-verify.md
+@@ -1,6 +1,6 @@
+ # "Cannot Verify From Diff" Items
  
- ## Setup
+-Part of superpowers:subagent-driven-development.
++Part of subagent-driven-development.
  
--Ensure the work happens in an isolated workspace: use
--superpowers:using-git-worktrees to create one or verify the existing one.
-+Ensure the work happens in an isolated workspace: create a git worktree, or
-+verify the existing one.
- Never start implementation on a main/master branch without your human
- partner's explicit consent.
+ The task reviewer may report "⚠️ Cannot verify from diff" items — requirements
+ that live in unchanged code or span tasks. These do not block the rest of the
+diff --git a/references/final-review.md b/references/final-review.md
+index cf03546..e00a60f 100644
+--- a/references/final-review.md
++++ b/references/final-review.md
+@@ -1,6 +1,6 @@
+ # Final Review and Finish
  
-@@ -450,8 +450,7 @@
+-Part of superpowers:subagent-driven-development. Every task in the plan is
++Part of subagent-driven-development. Every task in the plan is
+ complete.
+ 
+ The final whole-branch review gets a package too: run
+@@ -10,8 +10,7 @@ branch started from, e.g. `git merge-base main HEAD`) and include the
  printed path in the final review dispatch, so the final reviewer reads
  one file instead of re-deriving the branch diff with git commands. Dispatch
- on the most capable available model (see Model Selection), using
+ on the most capable available model (see SKILL.md's Model Selection), using
 -superpowers:requesting-code-review's
--[code-reviewer.md](../requesting-code-review/code-reviewer.md). Point it at
-+[code-reviewer.md](./code-reviewer.md). Point it at
+-[code-reviewer.md](../../requesting-code-review/code-reviewer.md). Point it at
++[code-reviewer.md](../code-reviewer.md). Point it at
  the ledger's deferred-minor and parked lines so it can triage which must be
  fixed before merge.
  
-@@ -484,7 +483,8 @@
+@@ -28,7 +27,7 @@ Adjudicate any residual findings as in the fix loop's breaker
+ ones and ledger what you decided. Only the four things that stop a running
+ plan (top of SKILL.md) stop you here. There is no second fix wave —
+ residual load-bearing findings surface to your human partner when
+-finishing-a-development-branch presents the options.
++you present the integration options.
+ 
+ ### Finish
+ 
+@@ -46,4 +45,5 @@ delete this plan's workspace (`rm -rf <workspace>`) — the git history is
  the record now. Sibling directories belong to other plans; leave them
  alone.
  
 -Use superpowers:finishing-a-development-branch.
 +Verify the full test suite passes, then present integration options to your
 +human partner (merge, PR, leave the branch) and execute their choice.
+diff --git a/references/fix-loop.md b/references/fix-loop.md
+index 34e4a48..af8baaa 100644
+--- a/references/fix-loop.md
++++ b/references/fix-loop.md
+@@ -1,6 +1,6 @@
+ # The Fix Loop
  
- ## Common Rationalizations
+-Part of superpowers:subagent-driven-development. The task review reported
++Part of subagent-driven-development. The task review reported
+ spec ❌, a Critical or Important finding, or a ⚠️ item you confirmed as a real
+ gap.
  
-@@ -564,5 +564,5 @@
+diff --git a/references/handling-reports.md b/references/handling-reports.md
+index cf91cdc..3d7585c 100644
+--- a/references/handling-reports.md
++++ b/references/handling-reports.md
+@@ -1,6 +1,6 @@
+ # Handling a Report That Isn't DONE
  
- [Delete this plan's workspace — the record now lives in git]
+-Part of superpowers:subagent-driven-development.
++Part of subagent-driven-development.
  
--Done! Using superpowers:finishing-a-development-branch.
-+Done! Tests green. Ready to integrate — merge, PR, or leave the branch?
- ```
+ **DONE_WITH_CONCERNS:** The implementer completed the work but flagged doubts. Read the concerns before proceeding. If the concerns are about correctness or scope, address them before review. If they're observations (e.g., "this file is getting large"), note them and proceed to review.
+ 
+diff --git a/references/preflight.md b/references/preflight.md
+index 1701648..fc6c3d2 100644
+--- a/references/preflight.md
++++ b/references/preflight.md
+@@ -1,6 +1,6 @@
+ # The Pre-flight Scan
+ 
+-Part of superpowers:subagent-driven-development. Run it once, before
++Part of subagent-driven-development. Run it once, before
+ dispatching Task 1.
+ 
+ Before dispatching Task 1, scan the plan once for conflicts, writing down
+diff --git a/references/resuming.md b/references/resuming.md
+index 409b826..9cd50e6 100644
+--- a/references/resuming.md
++++ b/references/resuming.md
+@@ -1,6 +1,6 @@
+ # Resuming From an Existing Ledger
+ 
+-Part of superpowers:subagent-driven-development. This plan's workspace
++Part of subagent-driven-development. This plan's workspace
+ already has a ledger at `<workspace>/progress.md`.
+ 
+ If the ledger's first line names your plan file, tasks with a `Task <N>:

@@ -1,7 +1,8 @@
-diff -ruN --strip-trailing-cr a/SKILL.md b/SKILL.md
+diff --git a/SKILL.md b/SKILL.md
+index 62fc752..a80c6d9 100644
 --- a/SKILL.md
 +++ b/SKILL.md
-@@ -174,7 +174,7 @@
+@@ -174,7 +174,7 @@ You MUST complete each phase before proceeding to the next.
     - Automated test if possible
     - One-off test script if no framework
     - MUST have before fixing
@@ -10,7 +11,7 @@ diff -ruN --strip-trailing-cr a/SKILL.md b/SKILL.md
  
  2. **Implement Single Fix**
     - Address the root cause identified
-@@ -186,7 +186,7 @@
+@@ -186,7 +186,7 @@ You MUST complete each phase before proceeding to the next.
     - Test passes now?
     - No other tests broken?
     - Issue actually resolved?

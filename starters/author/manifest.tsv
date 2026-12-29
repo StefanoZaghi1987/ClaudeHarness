@@ -1,6 +1,8 @@
 # format 1
-# The author's fleet: a worked example, not a configuration to adopt. Start from starters/harness
-# and add your own rows. A fifth column declares the regime of a skill row; RULINGS.md gives the reason.
+# The fleet of the author: the seven harness rows and 45 third-party rows, 14 of them with a
+# local edit as a patch. To install this fleet, start from this starter; to install the harness
+# only, start from starters/harness. A fifth column declares the regime of a skill row;
+# RULINGS.md gives the reason.
 references	agent-skills@addy-agent-skills	references	references
 code-review-and-quality	agent-skills@addy-agent-skills	skills/code-review-and-quality	-
 code-simplification	agent-skills@addy-agent-skills	skills/code-simplification	-
@@ -46,10 +48,10 @@ writing-prds	git+github.com/RisorseArtificiali/skills@main	skills/writing-prds	-
 drink-from-the-firehose	git+github.com/RisorseArtificiali/skills@main	skills/drink-from-the-firehose	-
 catch-me-up	git+github.com/RisorseArtificiali/skills@main	skills/catch-me-up	-
 show-me	git+github.com/humanlayer/skills@main	plugins/show-me/skills/show-me	-
-architect	git+github.com/StefanoZaghi1987/ClaudeHarness@v2.0.0	agents/architect.md	agents/architect.md
-code-reviewer	git+github.com/StefanoZaghi1987/ClaudeHarness@v2.0.0	agents/code-reviewer.md	agents/code-reviewer.md
-effort-escalation	git+github.com/StefanoZaghi1987/ClaudeHarness@v2.0.0	rules/effort-escalation.md	rules/effort-escalation.md
-implementation-plan-reviewer	git+github.com/StefanoZaghi1987/ClaudeHarness@v2.0.0	agents/implementation-plan-reviewer.md	agents/implementation-plan-reviewer.md
-model-config-sync	git+github.com/StefanoZaghi1987/ClaudeHarness@v2.0.0	skills/model-config-sync	-
-skills-resync	git+github.com/StefanoZaghi1987/ClaudeHarness@v2.0.0	skills/skills-resync	-
-spec-reviewer	git+github.com/StefanoZaghi1987/ClaudeHarness@v2.0.0	agents/spec-reviewer.md	agents/spec-reviewer.md
+architect	git+github.com/StefanoZaghi1987/ClaudeHarness@v2.1.0	agents/architect.md	agents/architect.md
+code-reviewer	git+github.com/StefanoZaghi1987/ClaudeHarness@v2.1.0	agents/code-reviewer.md	agents/code-reviewer.md
+effort-escalation	git+github.com/StefanoZaghi1987/ClaudeHarness@v2.1.0	rules/effort-escalation.md	rules/effort-escalation.md
+implementation-plan-reviewer	git+github.com/StefanoZaghi1987/ClaudeHarness@v2.1.0	agents/implementation-plan-reviewer.md	agents/implementation-plan-reviewer.md
+model-config-sync	git+github.com/StefanoZaghi1987/ClaudeHarness@v2.1.0	skills/model-config-sync	-
+skills-resync	git+github.com/StefanoZaghi1987/ClaudeHarness@v2.1.0	skills/skills-resync	-
+spec-reviewer	git+github.com/StefanoZaghi1987/ClaudeHarness@v2.1.0	agents/spec-reviewer.md	agents/spec-reviewer.md

@@ -7,9 +7,9 @@ from typing import Dict, List, Mapping, Optional, Tuple
 from .base import canonical_path, fs
 from .address import _is_local
 from .tree import is_ignored, is_text, read_disk, set_flag, tree_hash, without_flag
-from .target import Fleet, LockLine, Target, _file_sha, _link_rule
+from .target import Fleet, FleetError, LockLine, Target, _file_sha, _link_rule
 from .sources import Tree, UnsafeTree, resolution_path
-from .state import BUCKETS, Checker, RowState, replay
+from .state import BUCKETS, Checker, RowState, make_patch, patched, reject_reason
 
 
 # --- the plan (§8) --------------------------------------------------------------------------------------
@@ -60,27 +60,40 @@ def _commit7(link: Optional[Mapping]) -> str:
 class Planner:
     """§8: the plan of one target in one mode, computed without writing anything: the items (the
     UPDATE rows, plus the INSTALL rows in install mode), the held rows, the blockers, the
-    untouched summary, the table and the id. A patch that does not replay onto the tree an item
-    would write sends the row to held as patch-rejects. The states are computed once."""
+    untouched summary, the table and the id. A patch that neither replays onto the tree an item
+    would write nor merges with it (§3.6) sends the row to held as patch-rejects. --no-patch
+    takes the rows it names without their patches. The states are computed once."""
 
-    def __init__(self, engine: 'Engine', t: Target, fleet: Fleet, mode: str):
+    def __init__(self, engine: 'Engine', t: Target, fleet: Fleet, mode: str, no_patch: Optional[List[str]] = None):
         self.engine = engine
         self.t = t
         self.fleet = fleet
         self.mode = mode
         self.checker = Checker(engine, t, fleet)
         self._copies: Dict[str, Optional[Tree]] = {}
+        self._patches: Dict[str, Optional[bytes]] = {}    # the patch an item whose patch merged writes
+        self._tries: Dict[str, Tuple[str, List[str]]] = {}    # per row with a patch: replays or merges, its conflicts
+        self._no_patch = list(no_patch or [])    # the names as typed, for the messages
+        self._drop = {n.lower() for n in self._no_patch}    # --no-patch, a name in any case (§13 rule 15)
+
+    def _dropped(self, s: RowState) -> bool:
+        return s.name.lower() in self._drop
 
     def plan(self) -> dict:
-        """The plan of §8. items and held are by name; table and plan_id are derived from the rest."""
+        """The plan of §8. items and held are by name; table and plan_id are derived from the rest.
+        A name of --no-patch that is not a row with a patch whose action is an install or an update
+        refuses the plan (§7)."""
         blockers = self.checker.blockers()
         states = self.checker.states()
+        self._refuse_no_patch(states)
         items: List[dict] = []
         held: List[dict] = []
         for s in states:
             bucket = BUCKETS[s.state]
             if bucket == 'OK':
                 continue    # untouched, counted below
+            if s.state == 'patch-rejects' and self._dropped(s):
+                bucket = 'UPDATE'    # --no-patch: the row is an update without its patch
             if bucket in ('REVIEW', 'BLOCKED', 'REFRESH') or (bucket == 'INSTALL' and self.mode == 'update'):
                 held.append(self._held(s, INSTALL_HELD if bucket == 'INSTALL' else s.detail))
             elif not blockers:
@@ -115,14 +128,55 @@ class Planner:
 
     def new_copy(self, s: RowState) -> Optional[Tree]:
         """The tree --apply writes for an install, update or regime item (§9 step 6.1): the base
-        tree without the regime line, the patch replayed, the declared regime set on a top-level
-        SKILL.md (P6). None for a lock-only action, and when the patch does not replay."""
-        action = ACTIONS.get(s.state)
+        tree without the regime line, the patch replayed or merged (§3.6), the declared regime set
+        on a top-level SKILL.md (P6). None for a lock-only action, when the patch neither replays
+        nor merges, and without the patch under --no-patch."""
+        action = self._action(s)
         if action not in CONTENT_ACTIONS:
             return None
         if s.name not in self._copies:
             self._copies[s.name] = self._build(s, action)
         return self._copies[s.name]
+
+    def new_patch(self, s: RowState) -> Optional[bytes]:
+        """The patch the apply writes for an item whose patch merged: the new copy against the tree
+        of the item, the patch --snapshot writes after the apply; None when the merge leaves no edit."""
+        if s.name not in self._patches:
+            tree = self._base_tree(s, self._action(s))[0]
+            self._patches[s.name] = make_patch(tree.entries, self.new_copy(s).entries, self.engine.tmp_root) or None
+        return self._patches[s.name]
+
+    def merged_copy(self, s: RowState) -> Optional[Tree]:
+        """The best effort of §3.6 for a row held as patch-rejects, for --diff --incoming: the
+        merged tree with the conflict markers of git where lines meet, and the patched file where
+        no merge is possible. None without a merge to show."""
+        tree, _reason = self._base_tree(s, 'update')
+        patch = self._patch(s)
+        if tree is None or patch is None:
+            return None
+        entries, how, _conflicts = patched(tree.entries, patch, self._base(s), self.engine.tmp_root)
+        if how != 'merges':
+            return None
+        return Tree(kind=tree.kind, entries=_with_declared(entries, s.flag_want))
+
+    def _action(self, s: RowState) -> Optional[str]:
+        """§8 action of a row: update for a row held as patch-rejects that --no-patch names."""
+        if s.state == 'patch-rejects':
+            return 'update' if self._dropped(s) else None
+        return ACTIONS.get(s.state)
+
+    def _refuse_no_patch(self, states: List[RowState]) -> None:
+        """§7 --no-patch: each name is a row with a patch whose action is an install or an update,
+        a row held as patch-rejects included."""
+        by = {s.name.lower(): s for s in states}
+        for given in self._no_patch:
+            s = by.get(given.lower())
+            if s is None:
+                raise FleetError('--no-patch: %s: no row with this name in the manifest' % given)
+            if self._patch(s) is None:
+                raise FleetError('--no-patch: %s has no patch' % s.name)
+            if self._action(s) not in ('install', 'update'):
+                raise FleetError('--no-patch: %s is %s, not an install or an update' % (s.name, s.state))
 
     def live_entries(self, s: RowState) -> List[Tuple[str, bytes, bool]]:
         """The live copy at the row's dest as read_disk gives it: empty when dest is absent."""
@@ -133,14 +187,14 @@ class Planner:
 
     def _plan_row(self, s: RowState) -> Tuple[Optional[dict], Optional[dict]]:
         """(item, None) for a row the plan writes, (None, held) for a row it holds instead."""
-        action = ACTIONS[s.state]
+        action = self._action(s)
         if action in CONTENT_ACTIONS:
             _tree, reason = self._base_tree(s, action)
             if reason is not None:
                 return None, self._held(s, reason, 'unsafe-upstream')
             if self.new_copy(s) is None:
-                return None, self._held(s, 'the patch does not replay onto %s' % self._pin(s, action)[0][:12],
-                                        'patch-rejects')
+                _how, conflicts = self._tries.get(s.name, ('', []))
+                return None, self._held(s, reject_reason(self._pin(s, action)[0], conflicts), 'patch-rejects')
         return self._item(s, action), None
 
     def _held(self, s: RowState, reason: str, state: str = '') -> dict:
@@ -165,15 +219,24 @@ class Planner:
             return None, e.reason
         return tree, None if tree is not None else 'the tree is not in the cache - run --refresh'
 
+    def _base(self, s: RowState) -> Optional[List[Tuple[str, bytes, bool]]]:
+        """The tree the patch of a row was written against: the locked tree's entries without the
+        regime line. None when the locked commit is unknown, so that no merge is possible."""
+        if s.lock is None or s.unknown:
+            return None
+        tree = self.checker.cache.read_tree(s.res.url, s.lock.commit, s.lock.path)
+        return None if tree is None else without_flag(tree.entries)
+
     def _build(self, s: RowState, action: str) -> Optional[Tree]:
         tree, _reason = self._base_tree(s, action)
         if tree is None:
             return None
+        patch = None if self._dropped(s) else self._patch(s)
         entries = without_flag(tree.entries)
-        patch = self._patch(s)
         if patch is not None:
-            entries = replay(entries, patch, self.engine.tmp_root)
-            if entries is None:
+            entries, how, conflicts = patched(tree.entries, patch, self._base(s), self.engine.tmp_root)
+            self._tries[s.name] = (how, conflicts)
+            if entries is None or conflicts:
                 return None
         return Tree(kind=tree.kind, entries=_with_declared(entries, s.flag_want))
 
@@ -248,13 +311,22 @@ class Planner:
         return {'url': res.url, 'commit': commit, 'path': path, 'tree': tree.hash()}
 
     def _patch_field(self, s: RowState, action: str) -> dict:
-        """§8 patch: state is replays for a content item, whose replay was tested, else none;
-        hash is the SHA-256 of the patch file when there is one."""
+        """§8 patch: state is replays or merges for a content item, by the way its copy was built,
+        dropped under --no-patch, else none; hash is the SHA-256 of the patch file. An item that
+        merges has writes too: the SHA-256 of the patch the apply writes, None when it removes the
+        patch. new_copy ran before, so _tries knows the item."""
         patch = self._patch(s)
         if patch is None:
             return {'state': 'none', 'hash': None}
-        return {'state': 'replays' if action in CONTENT_ACTIONS else 'none',
-                'hash': hashlib.sha256(patch).hexdigest()}
+        field = {'state': 'none', 'hash': hashlib.sha256(patch).hexdigest()}
+        if self._dropped(s):
+            field['state'] = 'dropped'
+        elif action in CONTENT_ACTIONS:
+            field['state'] = self._tries.get(s.name, ('', []))[0]
+            if field['state'] == 'merges':
+                written = self.new_patch(s)
+                field['writes'] = None if written is None else hashlib.sha256(written).hexdigest()
+        return field
 
     @staticmethod
     def _files(copy: Tree, live: List[Tuple[str, bytes, bool]]) -> dict:
@@ -272,8 +344,10 @@ class Planner:
         codes = set()
         if action == 'install':
             codes.add('new')
-        if item['patch']['state'] == 'replays':
+        if item['patch']['state'] in ('replays', 'merges'):
             codes.add('patch')
+        if item['patch']['state'] == 'dropped':
+            codes.add('patch-drop')
         if action in CONTENT_ACTIONS and before is not None and after is not None and before != after:
             codes.add('regime')
         if item['self']:

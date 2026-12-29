@@ -38,5 +38,9 @@ Find your goal in one of these tables. Each fact has one home, so the pages link
 | If you want to… | Read |
 |---|---|
 | propose a change, build, test, or publish a release | [CONTRIBUTING.md](../CONTRIBUTING.md) |
-| read the full specification of the engine | [SPEC-fleet-targets.md](SPEC-fleet-targets.md) |
+| read the full specification of the engine | [The specification](ENGINE.md#the-specification) |
 | know why the engine is the way it is | [Decision records](decisions/) |
+| know why a local patch replays as a three-way merge | [ADR-017](decisions/ADR-017-a-local-patch-replays-as-a-three-way-merge.md) |
+| know why the fleet of the author is a starter, not a worked example | [ADR-018](decisions/ADR-018-the-fleet-of-the-author-is-a-starter-not-a-worked-example.md) |
+| know why a starter cannot grow old in silence | [ADR-019](decisions/ADR-019-a-starter-cannot-grow-old-in-silence.md) |
+| know why no spec is kept in this repository | [ADR-020](decisions/ADR-020-no-spec-is-kept-in-this-repository.md) |

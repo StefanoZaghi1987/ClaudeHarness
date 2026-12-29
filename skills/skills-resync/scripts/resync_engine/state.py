@@ -2,7 +2,7 @@
 import os
 import re
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Dict, List, Mapping, Optional, Set, Tuple
 
 from .base import case_insensitive, fs, git, make_scratch, posix_dirname, rmtree
 from .tree import (
@@ -62,6 +62,8 @@ def make_patch(base: List[Tuple[str, bytes, bool]], live: List[Tuple[str, bytes,
 
 
 _PATCH_LINK_RE = re.compile(rb'^new (?:file )?mode 1[26]0000\r?$', re.M)
+# The suffix the apply gives the patch of a --no-patch item.
+REJECTED = '.rejected'
 
 
 def replay(entries: List[Tuple[str, bytes, bool]], patch: bytes, tmp_root: str,
@@ -95,6 +97,109 @@ def replay(entries: List[Tuple[str, bytes, bool]], patch: bytes, tmp_root: str,
         return None if out is None or link_in(out) is not None else out
     finally:
         rmtree(scratch)
+
+
+def _lf(entry: Tuple[str, bytes, bool]) -> Tuple[str, bytes, bool]:
+    return (entry[0], entry[1].replace(b'\r\n', b'\n') if is_text(entry[1]) else entry[1], entry[2])
+
+
+def _merge_file(base: Optional[Tuple[str, bytes, bool]], patched: Optional[Tuple[str, bytes, bool]],
+                newest: Optional[Tuple[str, bytes, bool]], room: str, env: Mapping[str, str],
+                index: int) -> Tuple[Optional[Tuple[str, bytes, bool]], bool]:
+    """One file of the three-way merge, its three sides LF-folded: (the file, None when it is
+    gone, and whether it is a conflict). One side's change alone wins, an addition or a deletion
+    included, and so does the same change on both sides. Three different contents merge with git
+    merge-file --diff3 when the changes are apart. The executable bit takes the side that changed
+    it: it has two values, so both sides that change it set it alike."""
+    if patched == newest:
+        return patched, False
+    if patched == base:
+        return newest, False
+    if newest == base:
+        return patched, False
+    if base is None:
+        return patched, True    # both sides add the file, with another content
+    if patched is None or newest is None:
+        return patched, True    # deleted on one side, changed on the other
+    if not all(is_text(e[1]) for e in (base, patched, newest)):
+        return patched, True    # a binary file changed on both sides
+    work = room + '/' + str(index)
+    os.makedirs(fs(work))
+    for name, entry in (('ours', patched), ('base', base), ('theirs', newest)):
+        _write_file(work + '/' + name, entry[1], False)
+    # §13 rule 7: the discovery of a repository stops at the scratch directory's parent, whatever
+    # encloses that.
+    env['GIT_CEILING_DIRECTORIES'] = posix_dirname(room)
+    p = git(['-C', work, 'merge-file', '-p', '--diff3', 'ours', 'base', 'theirs'], capture=True, merge_stderr=True, env=env)
+    # The exit value of git merge-file is the number of conflicts, 127 at most; an error is
+    # negative, 255 as the process reports it. What it prints is the merge, with markers after a
+    # conflict; its error text rides in stdout with merge_stderr, and the patched file stays then.
+    best = p.stdout if p.stdout and 0 <= p.returncode < 128 else patched[1]
+    executable = patched[2] if newest[2] == base[2] else newest[2]
+    return (patched[0], best, executable), p.returncode != 0
+
+
+def merge(base: List[Tuple[str, bytes, bool]], patched: List[Tuple[str, bytes, bool]],
+          newest: List[Tuple[str, bytes, bool]],
+          tmp_root: str) -> Tuple[Optional[List[Tuple[str, bytes, bool]]], List[str]]:
+    """The three-way merge of §3.6, per file: base is the tree the patch was written against,
+    patched the same tree with the patch replayed, newest the tree an item would write, all three
+    without the regime line. The sides are LF-folded, and git merge-file runs in a scratch
+    directory outside every target (§13 rule 7). The result is (the entries, the files that
+    conflict): the entries are the best effort, with the conflict markers of git where lines meet
+    and the patched file where no merge is possible, so a caller that refuses a conflict reads the
+    second element alone. (None, no file) when a side holds a link or a path that _entry_stays
+    refuses: the refusals of replay."""
+    sides = (base, patched, newest)
+    if any(link_in(side) is not None for side in sides) \
+            or not all(_entry_stays(rel) for side in sides for rel, _, _ in side):
+        return None, []
+    at: Dict[str, List[Optional[Tuple[str, bytes, bool]]]] = {}
+    for i, side in enumerate(sides):
+        for entry in side:
+            at.setdefault(entry[0], [None, None, None])[i] = _lf(entry)
+    out, conflicts = [], []
+    scratch = make_scratch(tmp_root, 'merge')
+    try:
+        env = dict(os.environ)
+        for index, rel in enumerate(sorted(at)):
+            merged, conflict = _merge_file(*at[rel], scratch, env, index)
+            if conflict:
+                conflicts.append(rel)
+            if merged is not None:
+                out.append(merged)
+    finally:
+        rmtree(scratch)
+    return out, conflicts
+
+
+def patched(target: List[Tuple[str, bytes, bool]], patch: bytes,
+            base: Optional[List[Tuple[str, bytes, bool]]],
+            tmp_root: str) -> Tuple[Optional[List[Tuple[str, bytes, bool]]], str, List[str]]:
+    """The tree of an item with the patch on it, without the regime line: replayed when git apply
+    takes the patch; else merged three-way (§3.6) against base, the tree the patch was written
+    against, when that is given and is another tree. (the entries, replays or merges, the files
+    that conflict); no entries when the patch is refused on both trees. The entries are the best
+    effort of the merge when files conflict."""
+    want = without_flag(target)
+    entries = replay(want, patch, tmp_root)
+    if entries is not None:
+        return entries, 'replays', []
+    if base is None or content_hash(base) == content_hash(want):
+        return None, '', []
+    ours = replay(base, patch, tmp_root)
+    if ours is None:
+        return None, '', []
+    merged, conflicts = merge(base, ours, want, tmp_root)
+    return merged, 'merges' if merged is not None else '', conflicts
+
+
+def reject_reason(commit: str, conflicts: List[str]) -> str:
+    """The detail of a row held as patch-rejects: the commit whose tree refuses the patch, and the
+    files that conflict when the merge came that far."""
+    if conflicts:
+        return 'the patch conflicts with %s in %s' % (commit[:12], ', '.join(conflicts))
+    return 'the patch does not replay onto %s' % commit[:12]
 
 
 @dataclass
@@ -219,6 +324,17 @@ class Checker:
         with os.scandir(fs(self.t.patches_dir)) as it:
             found = [e.name[:-6] for e in it if e.is_file() and e.name.endswith('.patch') and len(e.name) > 6]
         return sorted(n for n in found if n not in names)
+
+    def rejected_patches(self) -> List[str]:
+        """The names of fleet/patches/*.patch.rejected, sorted: the patches a --no-patch apply set
+        aside."""
+        if not os.path.isdir(fs(self.t.patches_dir)):
+            return []
+        with os.scandir(fs(self.t.patches_dir)) as it:
+            found = [e.name[:-len('.patch' + REJECTED)] for e in it
+                     if e.is_file() and e.name.endswith('.patch' + REJECTED)
+                     and len(e.name) > len('.patch' + REJECTED)]
+        return sorted(found)
 
     def blockers(self) -> List[str]:
         """The kept copies of the target (§12) as full paths, sorted."""
@@ -355,11 +471,15 @@ class Checker:
             if patch is not None:
                 return done('patch-stale', 'the patch does not give the live copy - ' + steps)
             return done('unsnapshotted', 'a local edit with no patch - ' + steps)
-        # 6. The newest tree against the locked tree.
+        # 6. The newest tree against the locked tree. A patch that git apply refuses on the new
+        # tree merges against the locked one (§3.6); patch-rejects when both fail.
         if newest.content_hash() != locked_content:
-            if patch is not None and replay(without_flag(newest.entries), patch,
-                                            self.engine.tmp_root) is None:
-                return done('patch-rejects', 'the patch does not replay onto %s' % res.commit[:12])
+            if patch is not None:
+                _entries, _how, conflicts = patched(newest.entries, patch,
+                                                    without_flag(locked.entries) if locked is not None else None,
+                                                    self.engine.tmp_root)
+                if _entries is None or conflicts:
+                    return done('patch-rejects', reject_reason(res.commit, conflicts))
             return done('update-available', '%s -> %s' % (lock.commit[:12], res.commit[:12]))
         # 7. The regime (P6: the declared flag of an upstream row is the newest tree's).
         if st.flag_live is not None and st.flag_want is not None and st.flag_live != st.flag_want:

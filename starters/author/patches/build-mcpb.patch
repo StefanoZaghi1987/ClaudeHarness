@@ -1,7 +1,8 @@
-diff -ruN --strip-trailing-cr a/references/local-security.md b/references/local-security.md
+diff --git a/references/local-security.md b/references/local-security.md
+index 6fd756f..1586a06 100644
 --- a/references/local-security.md
 +++ b/references/local-security.md
-@@ -103,9 +103,9 @@
+@@ -103,9 +103,9 @@ write_file   ← separate tool, separate scrutiny
  delete_file  ← consider not shipping this at all
  ```
  

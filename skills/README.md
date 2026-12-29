@@ -2,10 +2,10 @@
 
 A **skill** is a folder with a `SKILL.md` file that teaches Claude Code one specific job.
 
-This directory ships **two** skills. The author's fleet has forty-six more, which do the rest of the
-work. Forty-four of them are vendored from plugins and tracked repositories, and two are originals
-from ClaudeSkills. They are in the author's `~/.claude/skills/`, and this repository does not ship
-them:
+This directory ships **two** skills. Forty-six more are in the author's `~/.claude/skills/`, and
+they do the rest of the work: forty-four rows of the author's fleet, vendored from plugins and
+tracked repositories, and two originals from ClaudeSkills that have no row (`--check` lists them
+as `UNMAPPED`). This repository does not ship them:
 
 > The two skills here **maintain the setup**. The skills that **do the work** come from plugins and
 > tracked repositories. They are *vendored*, which means copied, into `~/.claude/skills/`. This
@@ -29,7 +29,7 @@ it serves, and whether two of them compose.
 
 | Skill | What it does |
 |---|---|
-| [`skills-resync`](skills-resync/SKILL.md) | Updates your vendored skills from their sources, and replays your protected local edits onto each new copy. |
+| [`skills-resync`](skills-resync/SKILL.md) | Updates your vendored skills from their sources, and replays or merges your protected local edits onto each new copy. |
 | [`model-config-sync`](model-config-sync/SKILL.md) | Checks your model routing (aliases, fallback chain, advisor, subagent frontmatter) against the current official Claude Code documentation, then proposes changes. |
 
 Both are **manual only**. Their frontmatter has `disable-model-invocation: true`, so the model
@@ -51,7 +51,10 @@ A vendored skill gets no updates from its plugin. `skills-resync` updates it. A 
 `~/.claude`, holds a manifest that names the source of each row, and a lock that records the commit
 each row was installed from. The engine reads the sources from git into its own cache, detects when
 a source has changed, saves your local edits as patches, shows one plan, and writes the plan
-after your approval. Each row is compared byte for byte, and rolls back when a step fails. The
+after your approval. When a patch no longer applies to the new copy, the engine merges it as a
+**three-way merge** (the copy the patch was written against, that copy with the patch, and the new
+copy). A conflict holds the row as `patch-rejects`. Each row is compared byte for byte, and rolls
+back when a step fails. The
 engine never reads the plugin state of Claude Code, so a disabled plugin changes nothing for it.
 A plugin row names its marketplace (`plugin@marketplace`), and the catalog of that marketplace
 names the repository; a row from a git repository names the repository and a ref
@@ -64,13 +67,21 @@ sh "$engine" --self-test              # run this first, on a new machine
 sh "$engine" --refresh                # fetch every source
 sh "$engine" --check                  # report the state of every row
 sh "$engine" --diff <name>            # show your edits
+sh "$engine" --diff <name> --incoming # show what the plan would write, a held row included
 sh "$engine" --snapshot <name>        # save your edits as a patch
 sh "$engine" --plan                   # compute the plan and its id
+sh "$engine" --plan --no-patch <name> # compute a plan that leaves one local edit out
 sh "$engine" --apply --plan-id <id>   # write that plan
 sh "$engine" --lint                   # report dangling paths and unreachable dispatches
 sh "$engine" --hash <path>            # print the tree hash of a directory or a file
 sh "$engine" --clean --dry-run        # list what --clean removes
 ```
+
+A row held as `patch-rejects` has a repair path. `--diff <name> --incoming` shows the best merge,
+markers included. `--plan --no-patch <name>` takes the row without its edit: the apply renames the
+patch `<name>.patch.rejected`, you edit the new copy by hand, and `--snapshot <name>` writes the
+patch again. A plan that drops an edit carries the risk `patch-drop`, so the plan names it before
+you approve.
 
 [The engine](../docs/ENGINE.md) describes the model and every command, and
 [Install](../docs/INSTALL.md) has the installs. The procedure of the skill is in [`skills-resync/SKILL.md`](skills-resync/SKILL.md). The rulings behind
@@ -95,8 +106,9 @@ workflow.
 
 The full machine-readable record is [`starters/author/manifest.tsv`](../starters/author/manifest.tsv):
 the name, the source and the path of each row. The `lock.tsv` beside it records the repository and
-the commit of each third-party row. The author's starter is a **worked example, not a configuration to reproduce**: start from
-`starters/harness`, and add your own rows.
+the commit of each third-party row. `starters/author` is the fleet the author installs and uses:
+take it as it is, and remove the rows you do not want.
+[`starters/harness`](../starters/harness/manifest.tsv) has only the rows of this repository.
 
 The forty-four vendored skills come from six plugins and two tracked repositories. The groups below
 follow the source, because you choose *plugin, vendored, or idle* per source, not per skill.
@@ -107,11 +119,14 @@ The `Catalogued under` column links to the section of
 
 This plugin belongs to the marketplace `addy-agent-skills`, and one repository holds both. The skills
 are vendored, because the fleet uses a minority of the plugin and several skills have protected
-local edits. One row of the manifest is **not a skill**. `agent-skills` keeps four checklists at
-the root of its repository, and five of the skills below cite them as
-`../../references/<file>.md`. From a vendored skill, that relative path resolves to
-`~/.claude/references/`. The row installs the directory there, so every pointer resolves with no
-edit.
+local edits. One row of the manifest is **not a skill**. `agent-skills` keeps its checklists in
+two places. Eight sit in a `references/` directory at the root of its repository, and six of the
+skills below carry a copy of each checklist they cite inside the skill, at
+`references/shared/<file>.md`. Every citation therefore resolves inside its own skill, with no
+patch. The root directory
+is the `references` row, and the engine installs it at `references/` of the target root; no skill
+cites it. The fleet keeps it because the whole upstream directory is vendored, and a subset would
+need tracking that the tree hash gives for free.
 
 | Skill | Catalogued under |
 |---|---|
@@ -315,9 +330,9 @@ necessary.
 six plugins, and the fleet wants one skill from one of them. So the row is a `git+` row with a path
 inside the repository, not a plugin install.
 
-**`code-review` is a command, not a skill.** Its plugin ships no skill at all, so it lives in
-`~/.claude/commands/` instead, outside the inventory. The `code-reviewer` subagent covers the
-same ground for a working diff.
+**`code-review` is a command, not a skill.** Its plugin ships no skill at all. A copy of its
+command lived in `~/.claude/commands/` once; it is gone, because Claude Code now ships its own
+`/code-review`. The `code-reviewer` subagent covers the same ground for a working diff.
 
 ---
 

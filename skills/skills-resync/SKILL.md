@@ -61,6 +61,17 @@ Terms and placeholders:
    - `<engine> --diff <name> --target <target>`;
    - the rulings of the target, in its `fleet/RULINGS.md`;
    - `<engine> --snapshot <name> --target <target>`.
+
+   A row held as `patch-rejects` holds an edit that the newest upstream does not take. Move the
+   row without its edit, then make the edit again:
+   - `<engine> --diff <name> --incoming --target <target>` shows the merge of the edit with the
+     newest upstream, conflict markers included;
+   - `<engine> --plan --no-patch <name>… --target <target>`, then
+     `<engine> --apply --plan-id <id> --no-patch <name>… --target <target>` move the row without
+     its edit, and the apply sets the old patch aside as `fleet/patches/<name>.patch.rejected`;
+   - make the edit again by hand, following the rulings, then
+     `<engine> --snapshot <name> --target <target>` writes the patch again and removes the
+     `.rejected` file.
 5. **Make the plan.** Run `<engine> --plan --format json --target <target>`. To create the rows in
    INSTALL, add `--install`. With `--format json`, stdout is exactly the JSON plan. The `target:`
    line goes to stderr. Read `format` in the JSON. This procedure knows the number `1`. Stop when
@@ -70,8 +81,8 @@ Terms and placeholders:
    - First, write one line with the real path of the target and the mode.
    - Then show the `table`, as the engine rendered it.
    - Then, in plain language, show only the rows that need judgement: the blockers, the held rows,
-     and each item with the risk `patch`, `regime`, `self`, `removes-files`, `source-change`,
-     `off-ref` or `local-source`.
+     and each item with the risk `patch`, `patch-drop`, `regime`, `self`, `removes-files`,
+     `source-change`, `off-ref` or `local-source`.
    - Then show what the plan does not touch.
    - Tell the user that `<engine> --diff <name> --incoming --target <target>` shows what an item
      writes.
@@ -87,7 +98,12 @@ Terms and placeholders:
 
    Then run `<engine> --check --target <target>` again. Report the result from that `--check`, not
    from the exit code of `--apply`.
-8. **Report the changes.** When the `fleet/` directory of the target is in a git repository, tell
+8. **Offer the newest versions after an install.** An install gives the commits that the starter
+   was tested with, and upstream may have moved since. When the plan had `--install` and the
+   `--check` of step 7 shows rows in UPDATE, tell the user this in one sentence and offer a second
+   plan, in update mode. When the user accepts, run steps 4 to 7 again without `--install`. The
+   second plan needs its own approval: that of the first plan covers the install only.
+9. **Report the changes.** When the `fleet/` directory of the target is in a git repository, tell
    the user which files changed there. The user can then commit them.
 
 ## Language

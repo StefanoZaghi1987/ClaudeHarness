@@ -6,7 +6,7 @@ regime ledger, the groups by source, and the skills that are deliberately not ve
 that rejects, or a `--lint` finding, is ruled here.
 
 This file is `fleet/RULINGS.md` of the target, beside `manifest.tsv` and `patches/`
-(`docs/SPEC-fleet-targets.md` §3.6). Claude Code does not load it: the procedure of the skill reads
+(`docs/ENGINE.md` §3.6). Claude Code does not load it: the procedure of the skill reads
 it when a row needs a ruling (spec §14).
 
 Read the section that your case needs:
@@ -27,11 +27,13 @@ except L6, whose entry is in *The regime ledger (L6)*.
 - **L1** — `idea-refine`: the script path uses `${CLAUDE_SKILL_DIR}`, so it resolves at user scope.
 - **L2** — `spec-driven-development`: Phase 4 names no other skill — prose with nothing left to
   dangle.
-- **L3** — `executing-plans`, `subagent-driven-development`, `systematic-debugging`,
-  `writing-plans`: no `superpowers:` prefixes and no sibling path that fails to resolve;
-  vendored targets become bare names, dropped or slash-only targets become plain instructions.
-- **L4** — `subagent-driven-development` carries `code-reviewer.md` itself; its 4 links repointed
-  to `./`, and `executing-plans` reaches the same copy at `../subagent-driven-development/`.
+- **L3** — `brainstorming`, `executing-plans`, `subagent-driven-development`,
+  `systematic-debugging`, `writing-plans`: no `superpowers:` prefixes and no sibling path that
+  fails to resolve; vendored targets become bare names, dropped or slash-only targets become
+  plain instructions.
+- **L4** — `subagent-driven-development` carries `code-reviewer.md` itself; its one link, in
+  `references/final-review.md`, points to `../code-reviewer.md`, and `executing-plans` reaches the
+  same copy at `../subagent-driven-development/`.
 - **L5** — `build-mcp-app`, `build-mcpb`: three `../../build-mcp-server/` fixes for links broken
   *upstream* — drop the edit if upstream lands it.
 - **L6** — the manifest declares the invocation regime of each row: `--apply` writes the declared
@@ -54,26 +56,39 @@ The patches carry these across a re-vendor and `--apply` verifies the replay, so
 checklist to work through by hand. It is the record of what each edit is *for* — needed when a patch
 rejects and you have to decide what the edit should become against the rewritten upstream.
 
-- **L1** — `idea-refine/SKILL.md`: the script path uses `${CLAUDE_SKILL_DIR}`, not a relative
-  `skills/...` path, so it resolves at user scope.
+- **L1** — `idea-refine/SKILL.md`: the script path uses `${CLAUDE_SKILL_DIR}`, which Claude Code
+  replaces with the directory of the skill, so the command is exact and resolves at user scope.
+  This is the rule for the class: a skill that runs a bundled script through an explicit path gets
+  the variable there. Upstream writes `<skill-dir>`, a placeholder that the model must replace
+  with the real directory before the command can run. No `allowed-tools` line is added: it would
+  change when Claude Code asks for a permission. Drop the edit if upstream adopts the variable.
 - **L2** — `spec-driven-development/SKILL.md` Phase 4 names no other skill at all: it states the
   test-first behaviour and the load-only-what-the-task-needs behaviour directly. Upstream's three
   pointers all fail here — `skills/…` paths do not resolve at user scope, `test-driven-development`
   is not vendored, and `context-engineering` is user-invoked so no skill can reach it. Prose is the
   only form with nothing left to dangle, which is how L3 handles the same problem.
-- **L3** — `executing-plans`, `subagent-driven-development`, `systematic-debugging`, `writing-plans`
-  carry no `superpowers:` prefixes and no sibling path that fails to resolve. References that
-  resolve to skills vendored here are reduced to bare names; references to the 8 dropped skills,
-  and to a slash-only skill no dispatch can reach, are rewritten into plain instructions. Left
-  unpatched a re-vendor reintroduces them as dangling references — several tagged
-  `REQUIRED SUB-SKILL`, so they are executable, not prose.
+- **L3** — `brainstorming`, `executing-plans`, `subagent-driven-development`,
+  `systematic-debugging`, `writing-plans` carry no `superpowers:` prefixes and no sibling path
+  that fails to resolve. References that resolve to skills vendored here are reduced to bare
+  names; references to the dropped skills, and to a slash-only skill no dispatch can reach, are
+  rewritten into plain instructions. The reduction keeps a dispatch a dispatch: both
+  `brainstorming` lines invoke the vendored `writing-plans`, and only the prefix drops. The
+  rule covers three forms. A dispatch: `Use superpowers:finishing-a-development-branch.` becomes
+  the instruction to verify the tests and to present the integration options. A name in prose,
+  with no path: `finishing-a-development-branch presents the options` becomes `you present the
+  integration options`. A line that says which skill a reference file belongs to: `Part of
+  superpowers:subagent-driven-development.` keeps the bare name. Left unpatched a re-vendor
+  reintroduces them as dangling references — several tagged `REQUIRED SUB-SKILL`, so they are
+  executable, not prose.
 - **L4** — `subagent-driven-development/code-reviewer.md` is a vendored copy of
-  `requesting-code-review/code-reviewer.md`, and the 4 links to it were repointed from
-  `../requesting-code-review/` to `./`. The skill dispatches its final reviewer with this file, so
-  it is a functional dependency, not a citation — the patch carries the whole file, not just the
-  links. `executing-plans` dispatches its reviewer with the same file and references the one copy
-  at `../subagent-driven-development/code-reviewer.md` rather than carrying a second: one patch
-  owns the file, and `--lint` verifies the sibling path.
+  `requesting-code-review/code-reviewer.md`, a skill that is not vendored. The skill dispatches
+  its final reviewer with this file, so it is a functional dependency, not a citation — the patch
+  carries the whole file, not just the link. The link sits in `references/final-review.md` and
+  points to `../code-reviewer.md`, the form of the link to `re-review-prompt.md` in the same
+  file; upstream writes `../../requesting-code-review/code-reviewer.md`. `executing-plans`
+  dispatches its reviewer with the same file and references the one copy at
+  `../subagent-driven-development/code-reviewer.md` rather than carrying a second: one patch owns
+  the file, and `--lint` verifies the sibling paths.
 - **L5** — `build-mcp-app/references/widget-templates.md` and `build-mcpb/references/local-security.md`:
   three pointers were changed from `../build-mcp-server/…` to `../../build-mcp-server/…`. **These
   were broken upstream**, not by vendoring — written as if resolving from the skill root while
@@ -281,6 +296,10 @@ pointers. They are inert and accepted. Flag one only if it becomes an executable
 The same ruling covers `domain-modeling/GLOSSARY-FORMAT.md`: its `./src/*/GLOSSARY.md` links sit
 inside the worked `GLOSSARY-MAP.md` example and name files in the reader's repo, not this fleet —
 `--lint` reports them as candidates, and the ruling is example content, inert.
+The same ruling covers `doubt-driven-development/references/shared/orchestration-patterns.md`:
+its `agents/*.md` paths describe where personas live in the repository of upstream, which is a
+plugin, so they name files of that repository, not of this fleet. `--lint` reports them as
+candidates; the ruling is descriptive content, inert.
 
 ## The RisorseArtificiali group
 
@@ -288,7 +307,7 @@ inside the worked `GLOSSARY-MAP.md` example and name files in the reader's repo,
 `drink-from-the-firehose` and `catch-me-up` are `git+` rows of
 `github.com/RisorseArtificiali/skills`. The repo is not a marketplace plugin, so there is no
 catalog entry to resolve through and the `main` tip is the upstream (see
-`docs/SPEC-fleet-targets.md` §5.1). None of the six has an entry in `~/.agents/.skill-lock.json`,
+`docs/ENGINE.md` §5.1). None of the six has an entry in `~/.agents/.skill-lock.json`,
 the lock of the `skills` npm CLI: the directories are vendor state, and `npx skills update` must
 not be able to overwrite them. `microsoft-foundry` and `find-skills` stay CLI-managed there, for
 other agents.
@@ -376,8 +395,8 @@ the HTML artifact it writes.
   `~/.claude/skills/`. Re-vendoring one alone breaks it silently.
 - **`claude-automation-recommender`, `skill-creator` and the three `build-mcp-*`** carry their own
   per-skill `references/` directories and were vendored with them. Those are *inside* the skill and
-  need no special handling; the `agent-skills` group's references are shared and sit outside it —
-  see *The shared references*.
+  need no special handling. The `agent-skills` group's checklists are shared: each skill carries
+  its copy inside it, and the root directory is a row of its own — see *The shared references*.
 - **`code-review` is a command, not a skill — and it is no longer vendored.** The plugin ships no
   skill; its `commands/code-review.md` was copied to `~/.claude/commands/` once, and that copy is
   gone — Claude Code now ships its own `/code-review`, covering the same ground. Nothing to
@@ -401,35 +420,37 @@ the HTML artifact it writes.
 
 ## The shared references
 
-`agent-skills` keeps four checklists **outside** every skill, at the repo root, and the vendored
-bodies cite them: `security-checklist.md` (`code-review-and-quality`, `security-and-hardening`),
+`agent-skills` keeps its checklists in two places, and the vendored bodies read the one inside
+the skill. The repository root has a `references/` directory of eight files. Six skills carry a
+copy of each checklist they cite, at `references/shared/<file>.md` inside the skill:
+`security-checklist.md` (`code-review-and-quality`, `security-and-hardening`),
+`agent-first-clis.md` (`code-review-and-quality`, `context-engineering`),
 `performance-checklist.md` (`code-review-and-quality`), `orchestration-patterns.md`
 (`doubt-driven-development`) and `definition-of-done.md` (`incremental-implementation`,
 `planning-and-task-breakdown`). `orchestration-patterns.md` is cited as the *authority* for a
 rule the skill enforces ("personas do not invoke other personas"), not as a further-reading
 link, so these are load-bearing.
 
-A citation sits at whatever depth its file has upstream — `../../references/<file>.md` from a
-`SKILL.md`, `../../../references/<file>.md` from inside a per-skill `references/` directory — and
-**every one resolves untouched**, because the vendored layout mirrors upstream's depth relative to
-the skill directory: the shared tree sits at **`references/`** of the target root
-(`~/.claude/references/` in the user target), the one hop outside the skills root that the
-relative path lands on. No path rewrite, no patch, and nothing to reconcile when upstream adds a
-citation at a new depth. That is why this is a `dest` column and not an L-flag — and `--lint`
-verifies the resolution on demand.
+A citation sits at whatever depth its file has — `references/shared/<file>.md` from a
+`SKILL.md`, `../references/shared/<file>.md` from inside a per-skill `references/` directory —
+and **every one resolves inside its own skill, untouched**. No path rewrite, no patch, and
+nothing to reconcile when upstream adds a citation at a new depth. No body of the fleet cites
+the root directory. That is why the citations need no L-flag — and `--lint` verifies the
+resolution on demand.
 
-The **whole** upstream directory is vendored, not the four cited files. A per-file subset would need
-tracking machinery the tree hash already provides for free, and the three uncited files
-(`accessibility-checklist.md`, `observability-checklist.md`, `testing-patterns.md`) cost nothing:
-nothing loads them unless a body points at them.
+The root directory is a row, so the tree also sits at **`references/`** of the target root
+(`~/.claude/references/` in the user target). The row is `references`, with the path
+`references` and the `dest` `references`. It is the one directory row outside `skills/`; the
+agent and rule rows are file rows with their own `dest`, and `-` means `skills/<name>`. It has
+no `SKILL.md`, declares no regime, and counts among the `upstream` rows of the regime line.
+**The whole upstream directory is vendored**, not the five files a skill copies: a subset would
+need tracking machinery the tree hash already provides for free, and a file costs nothing,
+because nothing loads it unless a body points at it. The copies inside the skills hold the same
+bytes as the root files. The row is a row of its own, not a dependency of the skills above: an
+update that leaves it out breaks no citation. When it is absent, `--check` shows the row
+`missing` or `not-installed`.
 
-The row is `references`, with the path `references` and the `dest` `references`. It is the one
-directory row outside `skills/`; the agent and rule rows are file rows with their own `dest`, and
-`-` means `skills/<name>`. It has no `SKILL.md`, declares no regime, and counts among the
-`upstream` rows of the regime line. **`dest` has one of five forms** (spec §3.3): `skills/<x>`,
-`agents/<x>.md`, `rules/<x>.md`, `references` or `references/<x>…`. A `dest` that fails a rule of
-that section refuses the whole manifest, and the engine names the line. It is a typo guard, not a threat model:
-the file is hand-edited, and a home directory sits one hop past the legal destination. Treat it as
-a dependency of the five skills above it, not as a peer: an update of those five that leaves this
-row out re-opens every citation they carry — `--check` shows the row `missing` or `not-installed`,
-and `--lint` reports the citations.
+**`dest` has one of five forms** (spec §3.3): `skills/<x>`, `agents/<x>.md`, `rules/<x>.md`,
+`references` or `references/<x>…`. A `dest` that fails a rule of that section refuses the whole
+manifest, and the engine names the line. It is a typo guard, not a threat model: the file is
+hand-edited, and a home directory sits one hop past the legal destination.

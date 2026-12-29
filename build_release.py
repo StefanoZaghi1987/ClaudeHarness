@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Check the harness tree and build the bootstrap into dist/: the engine directory and the starters
-in claude-harness-<version>.zip, a copy named claude-harness.zip, and SHA256SUMS."""
-import hashlib, os, re, shutil, subprocess, sys, tempfile, zipfile
+in claude-harness-<version>.zip, a copy named claude-harness.zip, and SHA256SUMS. --check-starters
+reports the third-party rows of the starters that are behind upstream."""
+import hashlib, json, os, re, shutil, stat, subprocess, sys, tempfile, zipfile
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -16,7 +17,12 @@ ENGINE = Path("skills") / "skills-resync" / "scripts" / "resync.py"
 NOTICES = Path("starters") / "THIRD-PARTY-NOTICES.md"
 # What the zip holds (§15): the engine installs the rest of the harness from the repository.
 BOOTSTRAP = (Path("skills") / "skills-resync", Path("starters"))
-USAGE = "usage: build_release.py [<version>] | --write-notices | --check-tag <tag>"
+USAGE = ("usage: build_release.py [<version>] | --write-notices | --check-tag <tag> | "
+         "--check-starters")
+# --check-starters: the states of a third-party row that is behind upstream, or whose patch
+# rejects there, and those of a row installed as its lock says.
+BEHIND = ("update-available", "patch-rejects")
+INSTALLED = ("identical", "local-only")
 
 
 class ReleaseError(Exception):
@@ -83,9 +89,10 @@ def harness_rows(root: Path) -> Dict[str, Tuple[str, str]]:
     return rows
 
 
-def _init_ok(root: Path, starter: Path, scratch: Path, label: str) -> None:
-    """The engine installs the starter into a scratch target (--init is the whole fleet check:
-    exit 0 means every fleet file is valid). Its first stderr line is the refusal text."""
+def _scratch_env(scratch: Path) -> Dict[str, str]:
+    """The environment of the engine run against the scratch target scratch/target: a scratch
+    home, config and cache, so the run reads and writes nothing of the person who runs the
+    tooling. The four directories are made."""
     home = str(scratch / "home")
     for d in ("home", "config", "cache", "target"):
         (scratch / d).mkdir()
@@ -95,13 +102,39 @@ def _init_ok(root: Path, starter: Path, scratch: Path, label: str) -> None:
     env.update({"CLAUDE_CONFIG_DIR": str(scratch / "config"), "HOME": home,
                 "USERPROFILE": home, "LOCALAPPDATA": home,
                 "SKILLS_RESYNC_CACHE": str(scratch / "cache")})
-    run = subprocess.run([sys.executable, "-I", "-B", "-X", "utf8", str(root / ENGINE),
-                          "--init", "--target", str(scratch / "target"), "--from", str(starter)],
-                         env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8")
+    return env
+
+
+def _engine(root: Path, env: Dict[str, str], *args: str) -> subprocess.CompletedProcess:
+    """The engine of this tree, run with args: stdout and stderr are captured, not printed."""
+    return subprocess.run([sys.executable, "-I", "-B", "-X", "utf8", str(root / ENGINE)] + list(args),
+                          env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8")
+
+
+def _first_line(run: subprocess.CompletedProcess, command: str) -> str:
+    """The refusal of an engine command that failed: its first stderr line, else its first stdout
+    line, else a line with the exit code."""
+    lines = run.stderr.splitlines() or run.stdout.splitlines()
+    return lines[0] if lines else "%s exited %d with no output" % (command, run.returncode)
+
+
+def _remove_tree(path: Path) -> None:
+    """shutil.rmtree, after the read-only attribute is off every file: git writes the objects of
+    a repository read-only, and on Windows rmtree refuses such a file."""
+    if os.name == "nt" and path.is_dir():
+        for dirpath, _dirnames, filenames in os.walk(str(path)):
+            for name in filenames:
+                os.chmod(os.path.join(dirpath, name), stat.S_IWRITE)
+    shutil.rmtree(str(path))
+
+
+def _init_ok(root: Path, starter: Path, scratch: Path, label: str) -> None:
+    """The engine installs the starter into a scratch target (--init is the whole fleet check:
+    exit 0 means every fleet file is valid). Its first stderr line is the refusal text."""
+    run = _engine(root, _scratch_env(scratch), "--init", "--target", str(scratch / "target"),
+                  "--from", str(starter))
     if run.returncode != 0:
-        lines = run.stderr.splitlines() or run.stdout.splitlines()
-        text = lines[0] if lines else "init exited %d with no output" % run.returncode
-        raise ReleaseError("%s: %s" % (label, text))
+        raise ReleaseError("%s: %s" % (label, _first_line(run, "init")))
 
 
 def check_starter(root: Path, starter: Path) -> str:
@@ -161,6 +194,96 @@ def check_starters(root: Path) -> str:
     if len(versions) > 1:
         raise ReleaseError("the starters name different versions: " + " ".join(versions))
     return versions[0]
+
+
+def drift_verdict(status: str, harness: str) -> Tuple[List[str], List[str], Dict[str, int]]:
+    """(behind, unchecked, own) from the lines of `--status`: each one is the name of a row, its
+    source, its locked commit and its state. behind: the third-party rows that are behind upstream
+    or whose patch rejects there, as `<name> (<state>)`. unchecked: the other third-party rows
+    that are not identical or local-only, in the same form: the check could not run for them. own:
+    state -> number of the rows whose source starts with harness, the rows of this repository:
+    they do not count."""
+    behind: List[str] = []
+    unchecked: List[str] = []
+    own: Dict[str, int] = {}
+    for line in status.splitlines():
+        fields = line.split("\t")
+        if len(fields) != 4:
+            continue
+        name, state = fields[0], fields[3]
+        if fields[1].startswith(harness):
+            own[state] = own.get(state, 0) + 1
+        elif state in BEHIND:
+            behind.append("%s (%s)" % (name, state))
+        elif state not in INSTALLED:
+            unchecked.append("%s (%s)" % (name, state))
+    return behind, unchecked, own
+
+
+def starter_drift(root: Path, starter: Path) -> Tuple[List[str], List[str], Dict[str, int]]:
+    """drift_verdict for one starter after a fresh install: --init into a scratch target, --refresh,
+    --plan --install, --apply --install, then --check, whose report goes to the output. It needs
+    the network. The exit of --refresh is not read: a row that did not resolve keeps a state that
+    the verdict reports."""
+    label = starter.relative_to(root).as_posix()
+    scratch = Path(tempfile.mkdtemp(prefix="starter-drift-"))
+    try:
+        env = _scratch_env(scratch)
+        target = str(scratch / "target")
+        run = _engine(root, env, "--init", "--target", target, "--from", str(starter))
+        if run.returncode != 0:
+            raise ReleaseError("%s: %s" % (label, _first_line(run, "--init")))
+        _engine(root, env, "--refresh", "--target", target)
+        run = _engine(root, env, "--plan", "--install", "--format", "json", "--target", target)
+        try:
+            plan_id = json.loads(run.stdout)["plan_id"]
+        except (ValueError, KeyError, TypeError):
+            raise ReleaseError("%s: no plan: %s" % (label, _first_line(run, "--plan")))
+        run = _engine(root, env, "--apply", "--install", "--plan-id", plan_id, "--target", target)
+        if run.returncode != 0:
+            raise ReleaseError("%s: the install failed: %s" % (label, _first_line(run, "--apply")))
+        sys.stdout.write(_engine(root, env, "--check", "--target", target).stdout)
+        run = _engine(root, env, "--status", "--target", target)
+        if run.returncode != 0:
+            raise ReleaseError("%s: %s" % (label, _first_line(run, "--status")))
+        return drift_verdict(run.stdout, HARNESS + "@")
+    finally:
+        _remove_tree(scratch)
+
+
+def check_drift(root: Path) -> None:
+    """Every starter installed and checked (starter_drift), one line per starter in the output.
+    A ReleaseError names the third-party rows that are behind upstream, and those for which the
+    check could not run."""
+    behind_all: List[str] = []
+    unchecked_all: List[str] = []
+    for starter in starters(root):
+        label = starter.relative_to(root).as_posix()
+        behind, unchecked, own = starter_drift(root, starter)
+        rows = [row for row in read_rows(starter / "manifest.tsv")
+                if row[1].rpartition("@")[0] != HARNESS]
+        if not rows:
+            line = "%s: no third-party row" % label
+        else:
+            found = []
+            if behind:
+                found.append("%d behind upstream" % len(behind))
+            if unchecked:
+                found.append("%d not checked" % len(unchecked))
+            line = "%s: %d third-party rows, %s" % (
+                label, len(rows), ", ".join(found) or "all at the newest upstream")
+        if own:
+            line += "; %d rows of this repository left out (%s)" % (
+                sum(own.values()), ", ".join("%d %s" % (n, s) for s, n in sorted(own.items())))
+        print(line)
+        behind_all += ["%s: %s" % (label, item) for item in behind]
+        unchecked_all += ["%s: %s" % (label, item) for item in unchecked]
+    if unchecked_all:
+        raise ReleaseError("the check could not run for: %s" % ", ".join(unchecked_all))
+    if behind_all:
+        raise ReleaseError("%d third-party rows need a refresh (behind upstream, or with a patch "
+                           "that rejects on it): %s. See CONTRIBUTING.md, Refresh the starters "
+                           "before a release." % (len(behind_all), ", ".join(behind_all)))
 
 
 def check_changelog(root: Path, tag: str) -> None:
@@ -399,6 +522,9 @@ def main(argv: List[str]) -> int:
             if len(argv) != 2:
                 raise ReleaseError(USAGE)
             check_tag(ROOT, argv[1])
+            return 0
+        if argv == ["--check-starters"]:
+            check_drift(ROOT)
             return 0
         # A version never starts with -, and nothing follows it: an unknown option is not a name.
         if len(argv) > 1 or (argv and argv[0].startswith("-")):
